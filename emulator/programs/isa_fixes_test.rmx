@@ -1,0 +1,33 @@
+// @title: H0.2 instruction fixes (NOT, B_OUT, OUTI, CMPI 14, CMP_NLD)
+// @expect: 15 250 5 3 1 1 77
+// @halts: yes
+// @display: udec
+// Each of these was wrong in the H0.1 microcode.
+
+        OUTI 15             ; 15: OUTI shows its low nibble (H0.1 asserted CE, not OI)
+        LDAI 5
+        NOT                 ; A = ~5
+        A_OUT               ; 250 (H0.1's NOT asserted CE and skipped this)
+        NOT
+        A_OUT               ; 5
+        LDAI 3
+        PSH                 ; PSH leaves A (3) in B
+        POP
+        LDAI 0
+        B_OUT               ; 3: B_OUT shows B (H0.1 showed A)
+        LDAI 14
+        CMPI 14             ; opcode 0x7e, missing from H0.1
+        JNZ fail
+        LDAI 1
+        A_OUT               ; 1
+        LDAI 3
+        PSH                 ; B = 3 again (CMPI loaded 14 into B)
+        POP                 ; A = 3
+        CMP_NLD             ; A - B = 0 (H0.1 asserted CE and skipped the next byte)
+        JNZ fail
+        LDAI 1
+        A_OUT               ; 1
+        LDAN 77
+        A_OUT               ; 77: done
+        HLT
+fail:   HLT

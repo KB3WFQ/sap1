@@ -1,0 +1,69 @@
+// @title: Stack instruction test
+// @expect: 224 240 3 2 1 240 9 239 9 240 1 42 237 7 240 99
+// @halts: yes
+// @display: udec
+// One check per output. A wrong value (or an early halt) points at the
+// instruction that failed.
+
+        LSP sp_init         ; SP from memory
+        SP_OUT              ; 224 (0xE0)
+        LSPN 0xF0           ; SP from the next byte
+        SP_OUT              ; 240 (0xF0)
+
+        LDAI 1
+        PSH
+        LDAI 2
+        PSH
+        LDAI 3
+        PSH
+        POP
+        A_OUT               ; 3: last in, first out
+        POP
+        A_OUT               ; 2
+        POP
+        A_OUT               ; 1
+        SP_OUT              ; 240: three pushes, three pops
+
+        LDAI 9
+        PSH
+        LDAI 0
+        PEEK
+        A_OUT               ; 9: PEEK reads the top...
+        SP_OUT              ; 239: ...and leaves SP alone
+        POP
+        A_OUT               ; 9
+        SP_OUT              ; 240
+
+        LDAI 5
+        CMPI 5              ; Z = 1
+        PSH
+        POP                 ; neither may touch the flags
+        JZ flags_ok
+        HLT                 ; fail: flags lost
+flags_ok:
+        LDAI 1
+        A_OUT               ; 1
+
+        LDAN 42
+        CALL keep           ; a subroutine that leaves A alone
+        A_OUT               ; 42: A survives CALL and RET
+
+        CALL depth3         ; three nested calls
+        A_OUT               ; 7: the innermost return value comes back
+        SP_OUT              ; 240: all three return addresses popped
+
+        LDAN 99
+        A_OUT               ; 99: done
+        HLT
+
+keep:   RET
+
+depth3: CALL depth2
+        RET
+depth2: CALL depth1
+        RET
+depth1: SP_OUT              ; 237: three return addresses on the stack
+        LDAI 7
+        RET
+
+sp_init: .byte 0xE0
