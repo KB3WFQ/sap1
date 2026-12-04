@@ -1,4 +1,12 @@
-# 8-Bit Computer Assembly RMX (Robert Meade Assembly) version H0.1 (Hardware 0.1)
+# 8-Bit Computer Assembly RMX (Robert Meade Assembly) version H0.2 (Hardware 0.2)
+
+H0.2 changes only the control ROMs (`hardware/roms/control_rom.py`); the hardware is the same as H0.1. Every change was checked in the emulator (`emulator/`, `dashboard/`):
+
+- **CALL** now works and is 3 bytes: `0x90, 0x60, target`. The CALL opcode pushes the address of the JMP that follows it; the JMP goes to the subroutine. (A 2-byte CALL that keeps A needs 7 micro-steps after the fetch, and an instruction has 6.)
+- **RET** increments the stack pointer (H0.1 decremented it) and returns past that JMP.
+- CALL and RET keep A, so a subroutine can take its argument and return its result in A. PSH, CALL and RET leave a copy of A in B.
+- **NOT** and **CMP_NLD** no longer skip the next byte; **B_OUT** outputs B; **OUTI** outputs its immediate; **CMPI** covers 0x70 to 0x7e.
+- Corrected in this document: JZ is 0x65 and JNZ is 0x66.
 
 ## Misc Instructions
 
@@ -73,9 +81,9 @@
 
 **JNC (0x64)**- Jump Not Carry- Performs a jump to the location in memory specified by the next byte in memory if the carry flag is not set
 
-**JZ (0x63)**- Jump Zero- Performs a jump to the location in memory specified by the next byte in memory if the zero flag is set
+**JZ (0x65)**- Jump Zero- Performs a jump to the location in memory specified by the next byte in memory if the zero flag is set
 
-**JNZ (0x64)**- Jump Not Zero- Performs a jump to the location in memory specified by the next byte in memory if the zero flag is not set
+**JNZ (0x66)**- Jump Not Zero- Performs a jump to the location in memory specified by the next byte in memory if the zero flag is not set
 
 ## Comparison Instructions
 
@@ -85,23 +93,27 @@
 
 **CMPN (0x7f)** Compare Next; Updates the flags based on the result of subtraction between the value in the A register and the value in the next byte of memory without altering the contents of the A register
 
-**CMP_NLD (0xf1)** Compare No Load; Updates the flags based on the result of subtraction between the value in the B register and the value in the A register without altering the contents of the A register
+**CMP_NLD (0xf1)** Compare No Load; Updates the flags based on A minus B (the B register's current value) without altering the contents of the A register. One byte.
+
+*note: CMP, CMPI and CMPN load their operand into B.*
 
 ## Stack Operations
+
+The stack pointer (SP) points at the item on top of the stack, and the stack grows toward 0x00: PSH decrements SP and then stores, POP loads and then increments. To start with an empty stack whose first item lands at 0xEF, load SP with 0xF0. None of these instructions change the flags.
 
 **LSP (0x80)**- Load Stack Pointer; initializes the location of the stack in memory to an arbitrary value stored in the memory location referred to by the next byte in memory
 
 **LSPN (0x81)**- Load Stack Pointer Next; initializes the location of the stack in memory to an arbitrary value stored in the next byte of memory
 
-**PSH (0x82)**- Push; pushes a value onto the stack from the A register (grows upward -> decrements stack pointer)
+**PSH (0x82)**- Push; SP = SP - 1, then stores the A register at SP. Leaves a copy of A in B.
 
-**POP (0x83)**- Pop; pops a value off the stack and into the A register (shrinks downward -> increments stack pointer)
+**POP (0x83)**- Pop; loads the value at SP into the A register, then SP = SP + 1
 
-**PEEK (0x84)**- Peek; loads the value on the top of the stack into the A register
+**PEEK (0x84)**- Peek; loads the value on the top of the stack into the A register without changing SP
 
-**CALL (0x90)**- Call (for function/subroutine call); calls a subroutine by pushing the current memory address referred to by the counter onto the stack and jumping to the location specified by the next byte of memory (limitation: untested)
+**CALL (0x90)**- Call (for function/subroutine call); 3 bytes: `0x90, 0x60, target`. The CALL opcode pushes the address of the JMP that follows it (SP = SP - 1, then stores); the JMP goes to the subroutine. Keeps A; leaves a copy of A in B. The assembler writes `CALL target` and emits all three bytes.
 
-**RET (0x91)** Return (return from a function/subroutine); picks the top value off the stack and begins execution there
+**RET (0x91)** Return (return from a function/subroutine); jumps to the address on top of the stack plus 2 (past the JMP that followed the CALL), then SP = SP + 1. Keeps A, so a subroutine can return a value in A; leaves a copy of A in B.
 
 ## Output Instructions
 
@@ -113,6 +125,6 @@
 
 **OUT (0x0d)**- Output; puts the value at the location in memory specified by the next byte in memory into the output register
 
-**OUTI (0xd0->0xdf)**- Output Immediate; puts the value of the least significant 4 bits of this instruction into the output register
+**OUTI (0xd0->0xdf)**- Output Immediate; puts the value of the least significant 4 bits of this instruction into the output register (H0.1 never asserted OI, so it output nothing)
 
 **OUTN (0x0e)**- Output Next; puts the value in the next byte of memory into the output register
