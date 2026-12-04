@@ -34,6 +34,10 @@ LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 56 - 104, 110   # pixels
 # The opening splash shows the full R3 logo (logo A, dark-background colours) in the middle instead of the tile.
 FULL_LOGO = pathlib.Path(os.environ.get("R3_FULL_LOGO", HERE / "assets" / "r3-logo-color-dark-1024.png"))
 SPLASH_LOGO_W, SPLASH_LOGO_TOP = 360, 120              # design units
+# The cover shows the normal black-and-red logo A on a white circle, the whole logo inside it (no crop).
+COVER_LOGO = pathlib.Path(os.environ.get("R3_COVER_LOGO", HERE / "assets" / "r3-logo-color-1024.png"))
+COVER_CIRCLE_D = 250                                   # circle diameter on the cover (design units)
+COVER_LOGO_FIT = 0.68                                  # logo width / circle diameter: its corners stay inside
 X0, X1 = 16, 468                       # content; the right 72 units stay clear of the apps' buttons
 COLW, BUSW, GAP = 170, 96, 8
 LEFT = (X0, X0 + COLW)
@@ -538,23 +542,38 @@ class Short(render.Video):
         return im
 
     def thumb(self, frame_rgb, out_path):
-        """1080 x 1920 cover for Shorts and Reels: the running board, dimmed, with the program, machine and result in
-        large type inside the middle 3:4 (the part a profile grid shows)."""
+        """1080 x 1920 cover for Shorts and Reels: the running board, dimmed, with a band holding the black-and-red
+        R3 logo on a white circle, the program, machine and result in large type, all inside the middle 3:4 (the part
+        a profile grid shows). No corner tile here: the logo is the mark."""
         im = Image.blend(frame_rgb, Image.new("RGB", frame_rgb.size, C["bg"]), 0.45)
-        self.finish(im)                                   # the R3 tile at full strength over the dimmed board
         tag, tagc, *_ = self.outro_card()
         tl = title_lines(self.title, "ui-b", 40, 460)
         sl = wrap(self.sub, "ui-sb", 20, 460)
-        h = 40 + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 30
+        if not COVER_LOGO.exists():
+            raise SystemExit(f"R3 logo not found: {COVER_LOGO} (copy r3-logo-color-1024.png into video/assets/ "
+                             "or set R3_COVER_LOGO)")
+        d = int(COVER_CIRCLE_D * S)
+        ss = 4                                           # the circle is drawn 4x and scaled down for a clean edge
+        disc = Image.new("RGBA", (d * ss, d * ss), (255, 255, 255, 0))
+        ImageDraw.Draw(disc).ellipse([0, 0, d * ss - 1, d * ss - 1], fill=(255, 255, 255, 255))
+        disc = disc.resize((d, d), Image.LANCZOS)
+        logo = Image.open(COVER_LOGO).convert("RGBA")
+        lw = int(d * COVER_LOGO_FIT)
+        lh = round(logo.height * lw / logo.width)
+        logo = logo.resize((lw, lh), Image.LANCZOS)
+        disc.alpha_composite(logo, ((d - lw) // 2, (d - lh) // 2))
+        top = 28 + COVER_CIRCLE_D + 26                   # band space above the title block
+        h = top + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 26
         y0 = 480 - h / 2
         band = Image.new("RGB", im.size, C["bg"])
         mask = Image.new("L", im.size, 0)
         ImageDraw.Draw(mask).rectangle([0, int(y0 * S), im.width, int((y0 + h) * S)], fill=235)
         im.paste(band, (0, 0), mask)
+        im.paste(disc, (int((UW * S - d) / 2), int((y0 + 28) * S)), disc)
         ctx = Ctx(im, S)
         ctx.rect(0, y0, UW, y0 + 3, fill=C["accent"])
         ctx.rect(0, y0 + h - 3, UW, y0 + h, fill=C["accent"])
-        y = y0 + 40 + 34
+        y = y0 + top + 34
         for ln in tl:
             ctx.text(UW / 2, y, ln, "ui-b", 40, C["text"], align="c")
             y += 48

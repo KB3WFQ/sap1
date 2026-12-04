@@ -1265,10 +1265,11 @@ def main(cls=None):
                 last_key = key
         t_draw += time.time() - t0
         if img is not None:
+            raw = img.copy() if a.thumb else None             # the cover starts from the frame before finish()
             last_bytes = v.finish(img, t).tobytes()
         if f in stills:
             if a.thumb:
-                v.thumb(Image.frombytes("RGB", (v.W, v.H), last_bytes), a.thumb)
+                v.thumb(raw if raw is not None else Image.frombytes("RGB", (v.W, v.H), last_bytes), a.thumb)
             else:
                 Image.frombytes("RGB", (v.W, v.H), last_bytes).save(out.with_name(f"{out.stem}_f{f:04d}.png"))
         if proc:
