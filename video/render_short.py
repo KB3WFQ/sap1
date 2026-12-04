@@ -10,6 +10,8 @@ Usage: render_short.py TRACE.json OUT.mp4 [--frames N] [--start F] [--stills a,b
        [--threads N] [--no-video] [--thumb COVER.jpg]
 """
 import math
+import os
+import pathlib
 import re
 
 import numpy as np  # noqa: F401  (render's helpers return numpy arrays)
@@ -19,8 +21,19 @@ import render
 from render import (C, DRV, LAT, LEVELS, LINK, S, Ctx, digit_img, format_display, hz_text, lerp, put_led,
                     put_text, wrap)
 
+HERE = pathlib.Path(__file__).resolve().parent
+
 # design units: 540 x 960 (S = 2 pixels per unit)
 UW, UH = 540, 960
+
+# The R3 tile, burned into every frame and the cover, the same 104 px as the channel's other Shorts (they put it at
+# the top left; here the title is there, so top right). The logo isn't in this repo: put r3-mark-tile-dark-256.png in
+# video/assets/ (git-ignored) or point R3_LOGO at it.
+LOGO = pathlib.Path(os.environ.get("R3_LOGO", HERE / "assets" / "r3-mark-tile-dark-256.png"))
+LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 56 - 104, 110   # pixels
+# The opening splash shows the full R3 logo (logo A, dark-background colours) in the middle instead of the tile.
+FULL_LOGO = pathlib.Path(os.environ.get("R3_FULL_LOGO", HERE / "assets" / "r3-logo-color-dark-1024.png"))
+SPLASH_LOGO_W, SPLASH_LOGO_TOP = 360, 120              # design units
 X0, X1 = 16, 468                       # content; the right 72 units stay clear of the apps' buttons
 COLW, BUSW, GAP = 170, 96, 8
 LEFT = (X0, X0 + COLW)
@@ -34,7 +47,7 @@ TL = 786                               # timeline; below this the apps' own capt
 MOD_H, LED_Y = 56, 36                  # module height; LED row from a module's top
 
 # Timing: each Short is as long as its program needs, at most 30 s. The clock starts slow enough to read the first
-# captions and then speeds up by the same factor every second until the program ends (no cruise at a fixed speed).
+# captions and then gains the same number of Hz every second until the program ends (no cruise at a fixed speed).
 # The run time grows with the number of outputs, so they arrive at a countable pace; tiny programs get enough time
 # to see each step.
 S_INTRO, S_HOLD, S_OUTRO = 2.5, 1.0, 4.5
@@ -99,6 +112,21 @@ class Short(render.Video):
         self.vis = int((self.list_box[3] - self.list_box[1] - 8) // self.lh)
         self.fade_h = 6
         self.scroll_lead = 1           # the running line sits second from the top
+        if not LOGO.exists():
+            raise SystemExit(f"R3 tile not found: {LOGO} (copy r3-mark-tile-dark-256.png into video/assets/ or set "
+                             "R3_LOGO)")
+        self.logo = Image.open(LOGO).convert("RGBA").resize((LOGO_PX, LOGO_PX), Image.LANCZOS)
+
+    def finish(self, img, t=None):
+        """The R3 tile on every frame, except while the splash (which shows the full logo) is up; it fades in with
+        the board."""
+        a = 1.0 if t is None or t >= self.intro else max(0.0, min(1.0, (t - (self.intro - 0.6)) / 0.6))
+        if a > 0:
+            mask = self.logo.getchannel("A")
+            if a < 1:
+                mask = mask.point(lambda v: int(v * a))
+            img.paste(self.logo, (LOGO_X, LOGO_Y), mask)
+        return img
 
     # ------------------------------------------------------------------ pacing
     def pacing(self):
@@ -170,11 +198,12 @@ class Short(render.Video):
         img = Image.new("RGB", (self.W * ss, self.H * ss), C["bg"])
         ctx = Ctx(img, S * ss)
         m = self.m
+        hw = LOGO_X / S - 10 - X0              # header width, stopping short of the R3 tile
         size = 26
-        while ctx.length(self.title, "ui-b", size) > X1 - X0 and size > 16:
+        while ctx.length(self.title, "ui-b", size) > hw and size > 16:
             size -= 1
-        ctx.text(X0, 74, self.title, "ui-b", size, C["text"], maxw=X1 - X0)
-        ctx.text(X0, 98, self.sub, "ui", 14, C["muted"], maxw=X1 - X0)
+        ctx.text(X0, 74, self.title, "ui-b", size, C["text"], maxw=hw)
+        ctx.text(X0, 98, self.sub, "ui", 14, C["muted"], maxw=hw)
         # modules
         self.geo = {}
         for spec, box, _ in self.mods:
@@ -434,27 +463,35 @@ class Short(render.Video):
 
     # ------------------------------------------------------------------ cards
     def intro_card(self):
+        """Splash: the full R3 logo in the middle, the program and machine under it, the link at the bottom."""
         im = Image.new("RGB", (self.W, self.H), C["bg"])
+        if not FULL_LOGO.exists():
+            raise SystemExit(f"R3 logo not found: {FULL_LOGO} (copy r3-logo-color-dark-1024.png into video/assets/ "
+                             "or set R3_FULL_LOGO)")
+        logo = Image.open(FULL_LOGO).convert("RGBA")
+        lw = int(SPLASH_LOGO_W * S)
+        lh = round(logo.height * lw / logo.width)
+        logo = logo.resize((lw, lh), Image.LANCZOS)
+        im.paste(logo, (int((UW * S - lw) / 2), int(SPLASH_LOGO_TOP * S)), logo)
         ctx = Ctx(im, S)
-        y = 330
-        for ln in title_lines(self.title, "ui-b", 32, X1 - X0):
-            ctx.text(UW / 2, y, ln, "ui-b", 32, C["text"], align="c")
-            y += 40
-        y += 4
-        for ln in wrap(self.sub, "ui", 17, X1 - X0):
-            ctx.text(UW / 2, y, ln, "ui", 17, C["muted"], align="c")
-            y += 24
-        y += 22
-        for ln in wrap("Every clock cycle emulated from this machine's own control ROM contents", "ui", 14, 400):
-            ctx.text(UW / 2, y, ln, "ui", 14, C["muted"], align="c")
-            y += 20
-        if self.p["broken"]:
+        y = SPLASH_LOGO_TOP + lh / S + 58
+        for ln in title_lines(self.title, "ui-b", 30, X1 - X0):
+            ctx.text(UW / 2, y, ln, "ui-b", 30, C["text"], align="c")
+            y += 37
+        y += 2
+        for ln in wrap(self.sub, "ui", 16, X1 - X0):
+            ctx.text(UW / 2, y, ln, "ui", 16, C["muted"], align="c")
             y += 22
-            for ln in wrap("This ROM fails this program: watch where it goes wrong", "ui-sb", 15, 400):
-                ctx.text(UW / 2, y, ln, "ui-sb", 15, C["drive"], align="c")
-                y += 21
-        ctx.text(UW / 2, 680, "R3 Radio Research", "ui-b", 17, C["text"], align="c")
-        ctx.text(UW / 2, 702, LINK, "mono", 11, C["muted"], align="c")
+        y += 18
+        for ln in wrap("Every clock cycle emulated from this machine's own control ROM contents", "ui", 13, 380):
+            ctx.text(UW / 2, y, ln, "ui", 13, C["muted"], align="c")
+            y += 18
+        if self.p["broken"]:
+            y += 16
+            for ln in wrap("This ROM fails this program: watch where it goes wrong", "ui-sb", 14, 400):
+                ctx.text(UW / 2, y, ln, "ui-sb", 14, C["drive"], align="c")
+                y += 19
+        ctx.text(UW / 2, 742, LINK, "mono", 12, C["muted"], align="c")
         return im
 
     def draw_outro(self, base, a):
@@ -504,6 +541,7 @@ class Short(render.Video):
         """1080 x 1920 cover for Shorts and Reels: the running board, dimmed, with the program, machine and result in
         large type inside the middle 3:4 (the part a profile grid shows)."""
         im = Image.blend(frame_rgb, Image.new("RGB", frame_rgb.size, C["bg"]), 0.45)
+        self.finish(im)                                   # the R3 tile at full strength over the dimmed board
         tag, tagc, *_ = self.outro_card()
         tl = title_lines(self.title, "ui-b", 40, 460)
         sl = wrap(self.sub, "ui-sb", 20, 460)

@@ -1070,6 +1070,10 @@ class Video:
     def thumb(self, frame_rgb, out_path):
         make_thumb(self, frame_rgb, out_path)
 
+    def finish(self, img, t=None):
+        """Last touch on every output frame at video time t (render_short.py stamps the R3 tile here)."""
+        return img
+
     def thumb_frame(self):
         """A moment with the clock running: late in the fast section, or two thirds in for short runs."""
         return int((INTRO + SLOW_SECONDS + RAMP_SECONDS + 12) * FPS) if self.mode[0] == "ramp" else int(TOTAL * FPS * 0.62)
@@ -1261,7 +1265,7 @@ def main(cls=None):
                 last_key = key
         t_draw += time.time() - t0
         if img is not None:
-            last_bytes = img.tobytes()
+            last_bytes = v.finish(img, t).tobytes()
         if f in stills:
             if a.thumb:
                 v.thumb(Image.frombytes("RGB", (v.W, v.H), last_bytes), a.thumb)
