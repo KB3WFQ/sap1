@@ -33,11 +33,21 @@ LOGO = pathlib.Path(os.environ.get("R3_LOGO", HERE / "assets" / "r3-mark-tile-da
 LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 56 - 104, 110   # pixels
 # The opening splash shows the full R3 logo (logo A, dark-background colours) in the middle instead of the tile.
 FULL_LOGO = pathlib.Path(os.environ.get("R3_FULL_LOGO", HERE / "assets" / "r3-logo-color-dark-1024.png"))
-SPLASH_LOGO_W, SPLASH_LOGO_TOP = 360, 120              # design units
 # The cover shows the normal black-and-red logo A on a white circle, the whole logo inside it (no crop).
 COVER_LOGO = pathlib.Path(os.environ.get("R3_COVER_LOGO", HERE / "assets" / "r3-logo-color-1024.png"))
-COVER_CIRCLE_D = 250                                   # circle diameter on the cover (design units)
-COVER_LOGO_FIT = 0.68                                  # logo width / circle diameter: its corners stay inside
+
+# One fixed layout for every splash and cover (design units). Everything sits in the same place on every Short;
+# only the title's size and line spacing change, and only when it can't fit its box at full size.
+CARD_LOGO_Y = 340                      # logo centre (the cover's circle and the splash's logo)
+CARD_TITLE = (480, 620)                # title box: the title is centred in it
+CARD_TITLE_SIZE, CARD_TITLE_MIN = 36, 26
+CARD_TEXT_W = 470                      # widest line
+CARD_MACHINE_Y = 656                   # machine name baseline
+SPLASH_LOGO_W = 300                    # the full logo on the splash
+COVER_BAND = (190, 770)                # the cover's band (the 3:4 grid crop is 120..840)
+COVER_CIRCLE_D = 220
+COVER_LOGO_FIT = 0.68                  # logo width / circle diameter: its corners stay inside the circle
+COVER_PILL = (686, 730, 132)           # result pill: top, bottom, width (always shown: PASS, FAIL or DONE)
 X0, X1 = 16, 468                       # content; the right 72 units stay clear of the apps' buttons
 COLW, BUSW, GAP = 170, 96, 8
 LEFT = (X0, X0 + COLW)
@@ -61,6 +71,15 @@ S_MAX_RUN = 30.0 - S_INTRO - S_HOLD - S_OUTRO
 S_MIN_RUN = 8.0
 
 
+def balanced_wrap(text, fname, size, maxw):
+    """Wrap into the fewest lines, with the lines as even as possible (no lone word on the last line)."""
+    lines = wrap(text, fname, size, maxw)
+    w = maxw
+    while w > 40 and len(wrap(text, fname, size, w - 4)) == len(lines):
+        w -= 4
+    return wrap(text, fname, size, w)
+
+
 def title_lines(title, fname, size, maxw):
     """Wrap a title; when it doesn't fit on one line, a part in parentheses, like (3n + 1), gets its own line."""
     if render.font(fname, int(size * S)).getlength(title) <= maxw * S:
@@ -68,7 +87,7 @@ def title_lines(title, fname, size, maxw):
     out = []
     for seg in re.split(r"\s*(\([^)]*\))\s*", title):
         if seg:
-            out += wrap(seg, fname, size, maxw)
+            out += balanced_wrap(seg, fname, size, maxw)
     return out
 
 
@@ -466,8 +485,28 @@ class Short(render.Video):
                          align="c")
 
     # ------------------------------------------------------------------ cards
+    def card_text(self, ctx):
+        """The title (centred in its fixed box) and the machine name (on its fixed line), shared by the splash and
+        the cover. The title keeps its full size unless it can't fit the box; then size and spacing shrink together."""
+        y0, y1 = CARD_TITLE
+        size = CARD_TITLE_SIZE
+        while True:
+            lines = title_lines(self.title, "ui-b", size, CARD_TEXT_W)
+            lh = size * 1.2
+            if len(lines) * lh <= y1 - y0 or size <= CARD_TITLE_MIN:
+                break
+            size -= 2
+        top = y0 + ((y1 - y0) - len(lines) * lh) / 2
+        for i, ln in enumerate(lines):
+            ctx.text(UW / 2, top + lh * i + lh / 2 + 0.36 * size, ln, "ui-b", size, C["text"], align="c")
+        msize = 19
+        while ctx.length(self.sub, "ui-sb", msize) > CARD_TEXT_W and msize > 14:
+            msize -= 1
+        ctx.text(UW / 2, CARD_MACHINE_Y, self.sub, "ui-sb", msize, C["accent"], align="c")
+
     def intro_card(self):
-        """Splash: the full R3 logo in the middle, the program and machine under it, the link at the bottom."""
+        """Splash: the full R3 logo, the program and machine in the same places as on the cover, then what the video
+        is and the link."""
         im = Image.new("RGB", (self.W, self.H), C["bg"])
         if not FULL_LOGO.exists():
             raise SystemExit(f"R3 logo not found: {FULL_LOGO} (copy r3-logo-color-dark-1024.png into video/assets/ "
@@ -476,26 +515,17 @@ class Short(render.Video):
         lw = int(SPLASH_LOGO_W * S)
         lh = round(logo.height * lw / logo.width)
         logo = logo.resize((lw, lh), Image.LANCZOS)
-        im.paste(logo, (int((UW * S - lw) / 2), int(SPLASH_LOGO_TOP * S)), logo)
+        im.paste(logo, (int((UW * S - lw) / 2), int(CARD_LOGO_Y * S - lh / 2)), logo)
         ctx = Ctx(im, S)
-        y = SPLASH_LOGO_TOP + lh / S + 58
-        for ln in title_lines(self.title, "ui-b", 30, X1 - X0):
-            ctx.text(UW / 2, y, ln, "ui-b", 30, C["text"], align="c")
-            y += 37
-        y += 2
-        for ln in wrap(self.sub, "ui", 16, X1 - X0):
-            ctx.text(UW / 2, y, ln, "ui", 16, C["muted"], align="c")
-            y += 22
-        y += 18
+        self.card_text(ctx)
+        y = 696
         for ln in wrap("Every clock cycle emulated from this machine's own control ROM contents", "ui", 13, 380):
             ctx.text(UW / 2, y, ln, "ui", 13, C["muted"], align="c")
             y += 18
         if self.p["broken"]:
-            y += 16
-            for ln in wrap("This ROM fails this program: watch where it goes wrong", "ui-sb", 14, 400):
-                ctx.text(UW / 2, y, ln, "ui-sb", 14, C["drive"], align="c")
-                y += 19
-        ctx.text(UW / 2, 742, LINK, "mono", 12, C["muted"], align="c")
+            ctx.text(UW / 2, 748, "This ROM fails this program: watch where it goes wrong", "ui-sb", 13.5, C["drive"],
+                     align="c")
+        ctx.text(UW / 2, 774, LINK, "mono", 12, C["muted"], align="c")
         return im
 
     def draw_outro(self, base, a):
@@ -547,8 +577,6 @@ class Short(render.Video):
         a profile grid shows). No corner tile here: the logo is the mark."""
         im = Image.blend(frame_rgb, Image.new("RGB", frame_rgb.size, C["bg"]), 0.45)
         tag, tagc, *_ = self.outro_card()
-        tl = title_lines(self.title, "ui-b", 40, 460)
-        sl = wrap(self.sub, "ui-sb", 20, 460)
         if not COVER_LOGO.exists():
             raise SystemExit(f"R3 logo not found: {COVER_LOGO} (copy r3-logo-color-1024.png into video/assets/ "
                              "or set R3_COVER_LOGO)")
@@ -562,35 +590,19 @@ class Short(render.Video):
         lh = round(logo.height * lw / logo.width)
         logo = logo.resize((lw, lh), Image.LANCZOS)
         disc.alpha_composite(logo, ((d - lw) // 2, (d - lh) // 2))
-        top = 28 + COVER_CIRCLE_D + 26                   # band space above the title block
-        # the band is the same size on every cover (room for a three-line title, the machine and the result pill)...
-        h = max(top + 48 * 3 + 10 + 28 + 64 + 26,
-                top + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 26)
-        # ...and the circle sits at the same height on every cover: centred where the splash centres the full logo,
-        # so the covers line up in a grid and the cover and the opening splash match
-        with Image.open(FULL_LOGO) as fl:
-            splash_mid = SPLASH_LOGO_TOP + SPLASH_LOGO_W * fl.height / fl.width / 2
-        y0 = splash_mid - COVER_CIRCLE_D / 2 - 28
+        b0, b1 = COVER_BAND
         band = Image.new("RGB", im.size, C["bg"])
         mask = Image.new("L", im.size, 0)
-        ImageDraw.Draw(mask).rectangle([0, int(y0 * S), im.width, int((y0 + h) * S)], fill=235)
+        ImageDraw.Draw(mask).rectangle([0, int(b0 * S), im.width, int(b1 * S)], fill=235)
         im.paste(band, (0, 0), mask)
-        im.paste(disc, (int((UW * S - d) / 2), int((y0 + 28) * S)), disc)
+        im.paste(disc, (int((UW * S - d) / 2), int(CARD_LOGO_Y * S - d / 2)), disc)
         ctx = Ctx(im, S)
-        ctx.rect(0, y0, UW, y0 + 3, fill=C["accent"])
-        ctx.rect(0, y0 + h - 3, UW, y0 + h, fill=C["accent"])
-        y = y0 + top + 34
-        for ln in tl:
-            ctx.text(UW / 2, y, ln, "ui-b", 40, C["text"], align="c")
-            y += 48
-        y += 10 - 48 + 34
-        for ln in sl:
-            ctx.text(UW / 2, y, ln, "ui-sb", 20, C["accent"], align="c")
-            y += 28
-        if tag != "DONE":
-            pw = ctx.length(tag, "ui-b", 22) + 34
-            ctx.rect(UW / 2 - pw / 2, y + 4, UW / 2 + pw / 2, y + 44, fill=tagc, r=20)
-            ctx.text(UW / 2, y + 32, tag, "ui-b", 22, C["bg"], align="c")
+        ctx.rect(0, b0, UW, b0 + 3, fill=C["accent"])
+        ctx.rect(0, b1 - 3, UW, b1, fill=C["accent"])
+        self.card_text(ctx)
+        p0, p1, pw = COVER_PILL                          # every cover has the pill: PASS, FAIL or DONE
+        ctx.rect(UW / 2 - pw / 2, p0, UW / 2 + pw / 2, p1, fill=tagc, r=(p1 - p0) / 2)
+        ctx.text(UW / 2, (p0 + p1) / 2 + 8, tag, "ui-b", 22, C["bg"], align="c")
         im.save(out_path, quality=92)
 
 
