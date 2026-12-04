@@ -454,6 +454,8 @@ class Video:
 
     # ------------------------------------------------------------------ pacing
     def pacing(self):
+        # timing of this video (render_short.py's subclass sets its own, per program)
+        self.intro, self.outro, self.hold, self.total = INTRO, OUTRO, HOLD_SECONDS, TOTAL
         self.content = TOTAL - INTRO - OUTRO
         run = self.content - HOLD_SECONDS
         M = float(self.n - 1)
@@ -637,7 +639,7 @@ class Video:
         c = self.c
         k = min(int(math.floor(p1)), self.n - 1)
         finished = p1 >= self.M - 1e-9
-        rate = self.rate(t_content) if 0 < t_content < self.content - HOLD_SECONDS and not finished else 0.0
+        rate = self.rate(t_content) if 0 < t_content < self.content - self.hold and not finished else 0.0
         fast = rate > 6
         vec = self.avg(p0, p1)
         halted = bool(c["halted"][k])
@@ -1068,6 +1070,10 @@ class Video:
     def thumb(self, frame_rgb, out_path):
         make_thumb(self, frame_rgb, out_path)
 
+    def thumb_frame(self):
+        """A moment with the clock running: late in the fast section, or two thirds in for short runs."""
+        return int((INTRO + SLOW_SECONDS + RAMP_SECONDS + 12) * FPS) if self.mode[0] == "ramp" else int(TOTAL * FPS * 0.62)
+
     def draw_outro(self, base, a):
         """Darken the frozen final frame and lay the result card over it (a = 0..1)."""
         dark = Image.new("RGB", (self.W, self.H), (14, 16, 20))
@@ -1181,15 +1187,13 @@ def main(cls=None):
     v = (cls or Video)(load_trace(a.trace))
     v.build_static()
     intro = v.intro_card()
-    total_frames = int(round(TOTAL * FPS))
+    total_frames = int(round(v.total * FPS))
     first = a.start
     last = total_frames if a.frames is None else min(total_frames, first + a.frames)
     stills = {int(x) for x in a.stills.split(",") if x.strip()}
     thumb_frame = None
     if a.thumb:
-        # a moment with the clock running: late in the fast section, or two thirds in for short runs
-        thumb_frame = a.thumb_frame if a.thumb_frame is not None else (
-            int((INTRO + SLOW_SECONDS + RAMP_SECONDS + 12) * FPS) if v.mode[0] == "ramp" else int(TOTAL * FPS * 0.62))
+        thumb_frame = a.thumb_frame if a.thumb_frame is not None else v.thumb_frame()
         stills = {thumb_frame}
         last = thumb_frame + 1
     out = pathlib.Path(a.out)
@@ -1214,8 +1218,8 @@ def main(cls=None):
         cmd.append(str(out))
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
-    intro_n = int(INTRO * FPS)
-    content_n = int((TOTAL - INTRO - OUTRO) * FPS)
+    intro_n = int(v.intro * FPS)
+    content_n = int(v.content * FPS)
     prev_p = 0.0
     final = None
     last_key, last_bytes = None, None
@@ -1223,7 +1227,7 @@ def main(cls=None):
     # run the pacing from frame 0 so the listing scroll state matches a full render
     for f in range(0, last):
         t = f / FPS
-        tc = t - INTRO
+        tc = t - v.intro
         p1 = v.pos(tc) if f >= intro_n else 0.0
         p0 = prev_p if f > intro_n else p1
         prev_p = p1
@@ -1231,14 +1235,14 @@ def main(cls=None):
             if intro_n <= f < intro_n + content_n:
                 k = min(int(math.floor(p1)), v.n - 1)
                 fin = p1 >= v.M - 1e-9
-                v.listing_state(k, p0, p1, (v.rate(tc) > 6) and not fin and tc < v.content - HOLD_SECONDS)
+                v.listing_state(k, p0, p1, (v.rate(tc) > 6) and not fin and tc < v.content - v.hold)
             continue
         t0 = time.time()
         if f < intro_n + content_n:
             canvas = v.static.copy()
             v.frame(canvas, tc, p0, p1, 0, 0)
             if f < intro_n:
-                fade = 0.0 if t < INTRO - 0.6 else (t - (INTRO - 0.6)) / 0.6
+                fade = 0.0 if t < v.intro - 0.6 else (t - (v.intro - 0.6)) / 0.6
                 canvas = Image.blend(intro, canvas, max(0.0, min(1.0, fade)))
             if f == intro_n + content_n - 1:
                 final = canvas
@@ -1248,7 +1252,7 @@ def main(cls=None):
                 canvas = v.static.copy()
                 v.frame(canvas, v.content, v.M, v.M, 0, 0)
                 final = canvas
-            a_ = min(1.0, (t - (TOTAL - OUTRO)) / 0.5)
+            a_ = min(1.0, (t - (v.total - v.outro)) / 0.5)
             key = ("outro", round(a_, 3))
             if key == last_key:
                 img = None

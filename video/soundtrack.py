@@ -59,8 +59,8 @@ def add(buf, t, sig):
 
 def soundtrack(v, total=None):
     """Mono float signal for the whole video (intro + run + result card), peak about -3 dBFS."""
-    total = render.TOTAL if total is None else total
-    intro = render.INTRO
+    total = v.total if total is None else total
+    intro = v.intro
     buf = np.zeros(int(total * SR))
     # clock position over content time, on a 1 ms grid
     tg = np.arange(0.0, v.content + 1e-9, 0.001)
@@ -95,7 +95,7 @@ def soundtrack(v, total=None):
     add(buf, 0.25, tone(C5, 0.5, 0.16, 0.18))
     add(buf, 0.40, tone(C5 * 1.5, 0.6, 0.16, 0.22))
     tag = v.outro_card()[0]
-    t_card = total - render.OUTRO + 0.1
+    t_card = total - v.outro + 0.1
     if tag == "PASS":
         for j, semis in enumerate([0, 4, 7, 12]):
             add(buf, t_card + 0.07 * j, tone(C5 * 2 ** (semis / 12), 1.4, 0.13, 0.45))
@@ -118,7 +118,7 @@ def soundtrack(v, total=None):
     fade = int(0.6 * SR)
     y[-fade:] *= np.linspace(1, 0, fade)
     # level: the run's loudest moments (99.9th percentile) to about -4 dBFS, then a soft limiter for the peaks
-    ref = np.percentile(np.abs(y[: int((total - render.OUTRO) * SR)]), 99.9)
+    ref = np.percentile(np.abs(y[: int((total - v.outro) * SR)]), 99.9)
     y *= 0.62 / ref if ref > 0 else 1.0
     return 0.89 * np.tanh(y / 0.89)
 

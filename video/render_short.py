@@ -33,6 +33,16 @@ OUTP = (702, 760)
 TL = 786                               # timeline; below this the apps' own caption covers the frame
 MOD_H, LED_Y = 56, 36                  # module height; LED row from a module's top
 
+# Timing: each Short is as long as its program needs, at most 30 s. The clock starts slow enough to read the first
+# captions and then speeds up by the same factor every second until the program ends (no cruise at a fixed speed).
+# The run time grows with the number of outputs, so they arrive at a countable pace; tiny programs get enough time
+# to see each step.
+S_INTRO, S_HOLD, S_OUTRO = 2.5, 1.0, 4.5
+S_R0 = 1.5                             # clock rate at the start (Hz)
+S_SLOW = 3.0                           # seconds at S_R0 before the clock starts speeding up
+S_MAX_RUN = 30.0 - S_INTRO - S_HOLD - S_OUTRO
+S_MIN_RUN = 8.0
+
 
 def title_lines(title, fname, size, maxw):
     """Wrap a title; when it doesn't fit on one line, a part in parentheses, like (3n + 1), gets its own line."""
@@ -89,6 +99,40 @@ class Short(render.Video):
         self.vis = int((self.list_box[3] - self.list_box[1] - 8) // self.lh)
         self.fade_h = 6
         self.scroll_lead = 1           # the running line sits second from the top
+
+    # ------------------------------------------------------------------ pacing
+    def pacing(self):
+        M = float(self.n - 1)
+        self.M = M
+        nout = len(self.tr["outputs"])
+        run = min(S_MAX_RUN, max(S_MIN_RUN, 6.0 + 1.0 * nout, min(M / S_R0, 14.0)))
+        self.run_s = run
+        self.intro, self.hold, self.outro = S_INTRO, S_HOLD, S_OUTRO
+        self.content = run + S_HOLD
+        self.total = S_INTRO + self.content + S_OUTRO
+        if M <= S_R0 * run:
+            self.mode = ("uniform", M / run)
+            return
+        # S_R0 for S_SLOW seconds, then constant acceleration (the same Hz gained every second) to the end:
+        # M = S_R0 * run + accel * (run - S_SLOW)^2 / 2
+        self.mode = ("accel", 2 * (M - S_R0 * run) / (run - S_SLOW) ** 2)
+
+    def pos(self, t):
+        if t <= 0:
+            return 0.0
+        if self.mode[0] == "uniform":
+            return min(self.M, t * self.mode[1])
+        t = min(t, self.run_s)
+        u = max(0.0, t - S_SLOW)
+        return min(self.M, S_R0 * t + self.mode[1] * u * u / 2)
+
+    def rate(self, t):
+        if self.mode[0] == "uniform":
+            return self.mode[1]
+        return S_R0 + self.mode[1] * max(0.0, min(t, self.run_s) - S_SLOW)
+
+    def thumb_frame(self):
+        return int((self.intro + 0.75 * self.run_s) * render.FPS)
 
     # ------------------------------------------------------------------ static layer
     def led_geom(self, spec, box):
@@ -191,7 +235,7 @@ class Short(render.Video):
         c = self.c
         k = min(int(math.floor(p1)), self.n - 1)
         finished = p1 >= self.M - 1e-9
-        rate = self.rate(t_content) if 0 < t_content < self.content - render.HOLD_SECONDS and not finished else 0.0
+        rate = self.rate(t_content) if 0 < t_content < self.content - self.hold and not finished else 0.0
         fast = rate > 6
         vec = self.avg(p0, p1)
         halted = bool(c["halted"][k])
