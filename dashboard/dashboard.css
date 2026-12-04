@@ -288,13 +288,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .memory .z { color: var(--muted); opacity: .55; }
 .memory .pc { outline: 2px solid var(--led-green); outline-offset: -1px; }
 .memory .mar { background: rgba(240, 180, 0, .28); }
-.memory .sp { outline: 2px solid var(--led-purple); outline-offset: -1px; }
+.memory .sp { outline: 2px solid var(--led-blue); outline-offset: -1px; }
 .memory .wr { color: var(--led-red); font-weight: 700; }
 .legend { font-size: 11px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 3px; vertical-align: -1px; }
 .legend .k-pc { outline: 2px solid var(--led-green); outline-offset: -2px; }
 .legend .k-mar { background: rgba(240, 180, 0, .35); }
-.legend .k-sp { outline: 2px solid var(--led-purple); outline-offset: -2px; }
+.legend .k-sp { outline: 2px solid var(--led-blue); outline-offset: -2px; }
 .legend .k-wr { background: var(--led-red); }
 
 .warnings { margin: 0; padding-left: 18px; font-size: 12px; max-height: 140px; overflow: auto; }

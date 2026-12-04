@@ -98,7 +98,7 @@ def short_spec(m):
     left = [dict(id="clock", title="Clock", kind="clockt"),
             dict(id="pc", title="Program counter", colors=["green"] * ab, val="pc", drv="PC", lat=[], kind="pc")]
     if m["hasSP"]:
-        left.append(dict(id="sp", title="Stack pointer", colors=["purple"] * 8, val="sp", drv="SP", lat=["SP"]))
+        left.append(dict(id="sp", title="Stack pointer", colors=["blue"] * 8, val="sp", drv="SP", lat=["SP"]))
     left += [dict(id="mar", title="Memory address", colors=["yellow"] * ab, val="mar", lat=["MAR"]),
              dict(id="ram", title="RAM", colors=["red"] * 8, val="ram", drv="RAM", lat=["RAM"]),
              dict(id="ir", title="Instruction", colors=["blue"] * 4 + ["yellow"] * 4, val="ir", drv="IR", lat=["IR"])]

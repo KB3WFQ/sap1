@@ -92,7 +92,7 @@
   function boardSpec(def) {
     const ab = def.addrBits;
     const left = [{ id: "clock", title: "Clock", kind: "clock" }];
-    if (def.hasSP) left.push({ id: "sp", title: "Stack pointer (C register)", colors: solid("purple"), get: (c) => c.sp, out: "SP", ins: ["SPI"], bused: true });
+    if (def.hasSP) left.push({ id: "sp", title: "Stack pointer (C register)", colors: solid("blue"), get: (c) => c.sp, out: "SP", ins: ["SPI"], bused: true });
     left.push(
       { id: "mar", title: "Memory address register", colors: solid("yellow", ab), get: (c) => c.mar, ins: ["MI"], bused: true },
       { id: "ram", title: "RAM at the address", colors: solid("red"), get: (c) => c.ram[c.mar], out: "RAM", ins: ["RI"], bused: true },

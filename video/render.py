@@ -277,7 +277,7 @@ def board_spec(m):
     ab = m["addrBits"]
     left = [dict(id="clock", title="Clock", kind="clock")]
     if m["hasSP"]:
-        left.append(dict(id="sp", title="Stack pointer (C register)", colors=["purple"] * 8, val="sp", drv="SP", lat=["SP"]))
+        left.append(dict(id="sp", title="Stack pointer (C register)", colors=["blue"] * 8, val="sp", drv="SP", lat=["SP"]))
     left += [
         dict(id="mar", title="Memory address register", colors=["yellow"] * ab, val="mar", lat=["MAR"]),
         dict(id="ram", title="RAM at the address", colors=["red"] * 8, val="ram", drv="RAM", lat=["RAM"]),
