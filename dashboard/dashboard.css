@@ -95,6 +95,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   background: var(--card-2); border-bottom: 1px solid var(--line); font-size: 13px;
 }
 #status-step { font-weight: 600; }
+#status-machine { color: var(--muted); }
+#program-select, #romset-select { max-width: 300px; }
+.eeprom .led-cell .lbl.unused { opacity: .35; }
+.mc th.unused { opacity: .35; }
 #status-desc { font-family: var(--mono); font-size: 12px; }
 #status-msg { color: var(--bp); font-weight: 600; }
 

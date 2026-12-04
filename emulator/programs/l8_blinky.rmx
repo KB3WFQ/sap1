@@ -1,0 +1,12 @@
+// @title: Logisim 8-bit: bus blinky
+// @isa: logisim8
+// @machines: logisim8gen logisim8
+// @halts: no
+// @display: uhex
+// logisim/sap1/programs/blinky_left_right_shift.ram (42.ram is the same image), written
+// out. Nothing is output: watch the bus. NOT in this design asserts only L2, so the
+// logic ROM drives ~A (0x55) onto the bus for one step and nothing latches it.
+0x00: LDN 0xAA   (0x02)
+0x02: NOT        (0x40)
+0x03: NOP        (0x00)
+0x04: JMP 0x00   (0x60)

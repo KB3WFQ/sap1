@@ -1,0 +1,20 @@
+// @title: Ben Eater: Fibonacci (no flags, so it runs on modulo 256)
+// @isa: eater
+// @machines: eater
+// @expect: 0 1 1 2 3 5 8 13 21 34 55 89 144 233 121 98 219 61 24 85
+// @halts: no
+// @display: udec
+// logisim/sap1_ben_eater/programs/fibonacci.ram and fibonacci.txt, written out.
+// The same add-then-subtract trick as the hardware version, but with no sign
+// flag to stop at 89 it carries on modulo 256.
+0x0: LDI 1      (0x51)  // f(1) = 1
+0x1: STA 15     (0x4f)
+0x2: LDI 0      (0x50)  // f(0) = 0
+0x3: STA 14     (0x4e)
+0x4: OUT        (0xe0)  // output the previous number
+0x5: ADD 15     (0x2f)  // next = previous + current
+0x6: STA 15     (0x4f)
+0x7: SUB 14     (0x3e)  // recompute the previous number
+0x8: STA 14     (0x4e)
+0x9: JMP 4      (0x64)
+0xf: .byte 1

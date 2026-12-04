@@ -1,0 +1,25 @@
+// @title: Ben Eater: multiply 3 x 4 by repeated addition
+// @isa: eater
+// @machines: eater
+// @expect: 12
+// @halts: yes
+// @display: udec
+// logisim/sap1_ben_eater/programs/multiply_2_numbers.ram, written out. (Its .txt says the
+// second argument is 5; the .ram image Logisim loads has 4.) JC is the jump the README
+// calls JLZ: in this circuit it jumps when A bit 7 is set.
+0x0: LDA 15     (0x1f)  // A = second argument
+0x1: SUB 12     (0x3c)  // minus 1
+0x2: STA 15     (0x4f)
+0x3: JC 8       (0x78)  // went negative: done
+0x4: LDA 13     (0x1d)  // result
+0x5: ADD 14     (0x2e)  // + first argument
+0x6: STA 13     (0x4d)
+0x7: JMP 0      (0x60)
+0x8: LDA 13     (0x1d)
+0x9: OUT        (0xe0)
+0xa: HLT        (0xf0)
+0xb: NOP        (0x00)
+0xc: .byte 1    // the constant 1
+0xd: .byte 0    // result
+0xe: .byte 3    // first argument
+0xf: .byte 4    // second argument, counted down

@@ -1,4 +1,4 @@
-/* dashboard.js: front panel for the 8-bit breadboard computer emulator.
+/* dashboard.js: front panel for the 8-bit computer emulators.
  * Uses window.RMX (rmx_core.js) and window.RMX_DATA (rmx_data.js).
  * Everything runs in this page: no requests, no uploads. */
 (function () {
@@ -15,17 +15,19 @@
   const hex2 = (v) => "0x" + (v & 0xff).toString(16).toUpperCase().padStart(2, "0");
   const hexW = (v, n) => "0x" + (v >>> 0).toString(16).toUpperCase().padStart(n, "0");
 
-  if (!R || !D) {
-    document.body.textContent = "rmx_core.js or rmx_data.js is missing. Run emulator/build_web.py.";
+  if (!R || !D || !D.machines) {
+    document.body.textContent = "rmx_core.js or rmx_data.js is missing or out of date. Run emulator/build_web.py.";
     return;
   }
 
   // ------------------------------------------------------------------ state
   const state = {
-    set: D.romSets[0],
-    programId: D.programs[0].id,
-    source: D.programs[0].source,
-    fileName: D.programs[0].file,
+    variant: D.machines[0],
+    def: R.MACHINES[D.machines[0].family],
+    opName: null,
+    programId: null,
+    source: "",
+    fileName: "",
     asm: null,
     cpu: null,
     running: false,
@@ -34,7 +36,7 @@
     lastTs: 0,
     resumeStep: false,
     breakpoints: new Set(),
-    edits: {},             // rom set id -> { "ir,t": control word }
+    edits: {},             // variant id -> { romAddress: control word }
     displayMode: "udec",
     expect: null,
     halts: false,
@@ -42,27 +44,26 @@
     tapeCount: 0,
     warnCount: 0,
     mcKey: null,
+    mcRows: [],
     hlLines: [],
     lineEls: [],
     memCells: [],
-    memCache: new Array(256).fill(-1),
+    memCache: [],
     msg: "",
   };
   const romCache = {};
-  function romsFor(set) {
-    if (!romCache[set.id]) {
-      romCache[set.id] = { control: set.control.map(R.decodeB64), shift: R.decodeB64(set.shift) };
-    }
-    return romCache[set.id];
+  function romsFor(variant) {
+    if (!romCache[variant.id]) romCache[variant.id] = R.loadVariant(variant).roms;
+    return romCache[variant.id];
   }
+  const programsFor = (variant) => D.programs.filter((p) => p.machines.includes(variant.id));
 
-  // opcode -> mnemonic, for titles
-  const OPNAME = new Array(256).fill(null);
-  for (const [mn, [code]] of Object.entries(R.FIXED)) OPNAME[code] = mn;
-  for (const [mn, [base, lo, hi]] of Object.entries(R.IMM4)) {
-    for (let n = lo; n <= hi; n++) if (!OPNAME[base + n]) OPNAME[base + n] = `${mn} ${n}`;
+  function setVariant(variant) {
+    state.variant = variant;
+    state.def = R.MACHINES[variant.family];
+    const names = R.opNames(state.def.isa);
+    state.opName = (op) => names[op & 0xff] || (state.def.family === "eater" ? "NOP" : "NOP (unused)");
   }
-  const opName = (op) => OPNAME[op] || "NOP (unused)";
 
   // ------------------------------------------------------------------ LEDs
   function ledRow(parent, colors, labels) {
@@ -82,32 +83,38 @@
     const n = leds.length;
     for (let i = 0; i < n; i++) leds[i].classList.toggle("on", ((value >> (n - 1 - i)) & 1) === 1);
   }
-  const BIT_LABELS = ["7", "6", "5", "4", "3", "2", "1", "0"];
-  const solid = (c) => new Array(8).fill(c);
+  const bitLabels = (n) => Array.from({ length: n }, (_, i) => String(n - 1 - i));
+  const solid = (c, n = 8) => new Array(n).fill(c);
 
-  // ------------------------------------------------------------------ modules
+  // ------------------------------------------------------------------ board
   // Laid out like the board: the bus runs down the middle; an inner array is a row split in two,
   // with the card that connects to the bus on the bus side.
-  const LEFT = [
-    { id: "clock", title: "Clock", kind: "clock" },
-    { id: "sp", title: "Stack pointer (C register)", colors: solid("purple"), get: (c) => c.sp, out: "SPO", ins: ["SPI"], bused: true },
-    { id: "mar", title: "Memory address register", colors: solid("yellow"), get: (c) => c.mar, ins: ["MI"], bused: true },
-    { id: "ram", title: "RAM at the address", colors: solid("red"), get: (c) => c.ram[c.mar], out: "RO", ins: ["RI"], bused: true },
-    [
-      { id: "tstate", title: "T-state counter", kind: "tstate" },
-      { id: "ir", title: "Instruction register", colors: ["blue", "blue", "blue", "blue", "yellow", "yellow", "yellow", "yellow"], get: (c) => c.ir, out: "IO", ins: ["II"], bused: true },
-    ],
-  ];
-  const RIGHT = [
-    [
-      { id: "pc", title: "Program counter", colors: solid("green"), get: (c) => c.pc, out: "CO", ins: [], kind: "pc", bused: true },
-      { id: "flags", title: "Flags", kind: "flags", ins: ["FI"] },
-    ],
-    { id: "a", title: "A register", colors: solid("red"), get: (c) => c.a, out: "AO", ins: ["AI"], bused: true },
-    { id: "alu", title: "ALU (two 74LS181s + shift ROM)", colors: solid("red"), get: (c, v) => v.alu.value, out: "EO", ins: [], kind: "alu", bused: true },
-    { id: "b", title: "B register", colors: solid("red"), get: (c) => c.b, out: "BO", ins: ["BI"], bused: true },
-    { id: "out", title: "Output register and display", kind: "out", ins: ["OI"], bused: true },
-  ];
+  function boardSpec(def) {
+    const ab = def.addrBits;
+    const left = [{ id: "clock", title: "Clock", kind: "clock" }];
+    if (def.hasSP) left.push({ id: "sp", title: "Stack pointer (C register)", colors: solid("purple"), get: (c) => c.sp, out: "SP", ins: ["SPI"], bused: true });
+    left.push(
+      { id: "mar", title: "Memory address register", colors: solid("yellow", ab), get: (c) => c.mar, ins: ["MI"], bused: true },
+      { id: "ram", title: "RAM at the address", colors: solid("red"), get: (c) => c.ram[c.mar], out: "RAM", ins: ["RI"], bused: true },
+      [
+        { id: "tstate", title: "T-state counter", kind: "tstate" },
+        { id: "ir", title: "Instruction register", colors: ["blue", "blue", "blue", "blue", "yellow", "yellow", "yellow", "yellow"], get: (c) => c.ir, out: "IR", ins: ["II"], bused: true },
+      ],
+    );
+    const right = [
+      [
+        { id: "pc", title: "Program counter", colors: solid("green", ab), get: (c) => c.pc, out: "PC", ins: [], kind: "pc", bused: true },
+        { id: "flags", title: def.hasFlags ? "Flags" : "Flags (none)", kind: "flags", ins: ["FI"] },
+      ],
+      { id: "a", title: "A register", colors: solid("red"), get: (c) => c.a, out: "A", ins: ["AI"], bused: true },
+      { id: "alu", title: def.aluTitle, colors: solid("red"), get: (c, v) => v.alu.value, out: "ALU", out2: "LOGIC", ins: [], kind: "alu", bused: true },
+      { id: "b", title: "B register", colors: solid("red"), get: (c) => c.b, out: "B", ins: ["BI"], bused: true },
+      { id: "out", title: "Output register and display", kind: "out", ins: ["OI"], bused: true },
+    ];
+    return { left, right };
+  }
+  let mods = {};
+
   function makeColumn(specs, parent) {
     for (const s of specs) {
       if (Array.isArray(s)) {
@@ -119,22 +126,21 @@
       }
     }
   }
-  const mods = {};
 
   function makeModule(spec, parent) {
     const box = el("div", spec.bused ? "module bused" : "module");
     const head = el("div", "module-head");
-    const title = el("span", "module-title", spec.title);
     const value = el("span", "module-value");
-    head.append(title, value);
+    head.append(el("span", "module-title", spec.title), value);
     box.append(head);
     const m = { spec, box, value };
     if (spec.kind === "clock") {
       [m.clk, m.hlt] = ledRow(box, ["blue", "red"], ["CLK", "HLT"]);
     } else if (spec.kind === "tstate") {
-      m.tleds = ledRow(box, solid("green"), ["T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7"]);
+      const n = state.def.tReset === "at5" ? 5 : 8;
+      m.tleds = ledRow(box, solid("green", n), Array.from({ length: n }, (_, i) => `T${i}`));
     } else if (spec.kind === "flags") {
-      m.fleds = ledRow(box, ["green", "green", "green"], ["S", "C", "Z"]);
+      if (state.def.hasFlags) m.fleds = ledRow(box, ["green", "green", "green"], ["S", "C", "Z"]);
     } else if (spec.kind === "out") {
       m.display = el("div", "display");
       m.digits = [];
@@ -149,13 +155,13 @@
         o.value = v;
         sel.append(o);
       });
+      sel.value = state.displayMode;
       sel.addEventListener("change", () => { state.displayMode = sel.value; render(); });
       m.modeSelect = sel;
       box.append(sel);
     } else {
-      const leds = ledRow(box, spec.colors, BIT_LABELS);
+      const leds = ledRow(box, spec.colors, bitLabels(spec.colors.length));
       if (spec.kind === "pc") {
-        // the blue jump LED sits on the PC's row, as on the board
         const row = leds[0].parentElement.parentElement;
         const cell = el("div", "led-cell");
         m.jump = el("div", "led blue");
@@ -211,14 +217,15 @@
   const bus = {};
   function makeBus() {
     const col = $("bus-col");
+    col.textContent = "";
     const head = el("div", "bus-head");
     bus.value = el("div", "bus-value");
     bus.driver = el("div", "bus-driver");
     head.append(el("div", "module-title", "Bus"), bus.value, bus.driver);
     col.append(head);
-    bus.leds = ledRow(col, solid("red"), BIT_LABELS);
+    bus.leds = ledRow(col, solid("red"), bitLabels(8));
     const wires = el("div", "bus-wires");
-    bus.wires = BIT_LABELS.map(() => {
+    bus.wires = bitLabels(8).map(() => {
       const w = el("div", "vwire");
       wires.append(w);
       return w;
@@ -230,119 +237,145 @@
   const cw = { groups: [] };
   function makeControlWord() {
     const box = $("eeproms");
-    for (const g of R.EEPROMS) {
+    box.textContent = "";
+    cw.groups = [];
+    for (const g of state.def.groups) {
       const card = el("div", "eeprom");
       const head = el("div", "eeprom-head");
-      head.append(el("span", "", `EEPROM ${g.rom}`), el("span", ""));
+      head.append(el("span", "", g.label), el("span", ""));
       card.append(head);
-      const leds = ledRow(card, solid("blue"), g.bits);
+      const names = g.bits.map((b) => state.def.signals[b] || "-");
+      const leds = ledRow(card, solid("blue", g.bits.length), names);
       const labels = Array.from(card.querySelectorAll(".lbl"));
-      labels.forEach((l, i) => { l.title = `${g.bits[i]}: ${R.SIGNAL_INFO[g.bits[i]]}`; });
+      labels.forEach((l, i) => {
+        const n = state.def.signals[g.bits[i]];
+        l.title = n ? `${n} (bit ${g.bits[i]}): ${R.SIGNAL_INFO[n] || ""}` : `bit ${g.bits[i]}: not used`;
+        if (!n) l.classList.add("unused");
+      });
       cw.groups.push({ g, leds, labels, addr: head.lastChild });
       box.append(card);
     }
   }
 
+  function buildBoard() {
+    mods = {};
+    $("col-left").textContent = "";
+    $("col-right").textContent = "";
+    const spec = boardSpec(state.def);
+    makeColumn(spec.left, $("col-left"));
+    makeColumn(spec.right, $("col-right"));
+    makeBus();
+    makeControlWord();
+    makeMemory();
+    $("hw-options").hidden = state.def.unit !== "181";
+    $("export-file").textContent = state.def.generator;
+    $("export-box").hidden = true;
+    state.mcKey = null;
+  }
+
   // ------------------------------------------------------------------ microcode table
-  const MC_ORDER = R.EEPROMS.flatMap((g) => g.bits);
-  function renderMicrocode(force) {
+  function usedBits() {
+    return state.def.groups.map((g) => ({ g, bits: g.bits.filter((b) => state.def.signals[b]) }));
+  }
+  function originalWord(ir, t) {
+    return romsFor(state.variant).words[state.def.romAddr(ir, t)] >>> 0;
+  }
+  function renderMicrocode() {
     const cpu = state.cpu;
     const ir = cpu.ir;
-    const editKey = JSON.stringify(state.edits[state.set.id] || {});
-    const key = `${state.set.id}|${ir}|${editKey}`;
     const t = cpu.t;
-    if (force || key !== state.mcKey) {
+    const editKey = JSON.stringify(state.edits[state.variant.id] || {});
+    const key = `${state.variant.id}|${state.def.romAddr(ir, 0)}|${editKey}`;
+    if (key !== state.mcKey) {
       state.mcKey = key;
       const table = $("mc-table");
       table.textContent = "";
+      const groups = usedBits();
       const thead = el("thead");
       const r1 = el("tr");
       r1.append(el("th", "grp", ""));
-      for (const g of R.EEPROMS) {
-        const th = el("th", "grp", `EEPROM ${g.rom}`);
-        th.colSpan = 8;
+      for (const { g, bits } of groups) {
+        const th = el("th", "grp", g.label);
+        th.colSpan = bits.length;
         r1.append(th);
       }
       r1.append(el("th", "grp", "step"));
       const r2 = el("tr");
       r2.append(el("th", "", "T"));
-      for (const n of MC_ORDER) {
-        const th = el("th", "", n);
-        th.title = R.SIGNAL_INFO[n];
-        r2.append(th);
+      for (const { bits } of groups) {
+        for (const b of bits) {
+          const n = state.def.signals[b];
+          const th = el("th", "", n);
+          th.title = `${n} (bit ${b}): ${R.SIGNAL_INFO[n] || ""}`;
+          r2.append(th);
+        }
       }
       r2.append(el("th", "", ""));
       thead.append(r1, r2);
       table.append(thead);
       const tbody = el("tbody");
-      const edits = state.edits[state.set.id] || {};
       let dead = false;
       state.mcRows = [];
       for (let s = 0; s < 8; s++) {
         const word = cpu.controlWord(ir, s);
+        const orig = originalWord(ir, s);
         const tr = el("tr");
-        if (dead) tr.classList.add("dead");
+        if (dead || (state.def.tReset === "at5" && s >= 5)) tr.classList.add("dead");
         tr.append(el("td", "t", `T${s}`));
-        for (const n of MC_ORDER) {
-          const td = el("td", "bit");
-          if (R.has(word, n)) td.classList.add("on");
-          const editedHere = edits[`${ir},${s}`] !== undefined &&
-            ((edits[`${ir},${s}`] ^ originalWord(ir, s)) >>> R.IDX[n]) & 1;
-          if (editedHere) td.classList.add("edited");
-          td.title = `${n} at T${s}: ${R.SIGNAL_INFO[n]}`;
-          td.addEventListener("click", () => toggleBit(ir, s, n));
-          tr.append(td);
+        for (const { bits } of groups) {
+          for (const b of bits) {
+            const n = state.def.signals[b];
+            const td = el("td", "bit");
+            if ((word >>> b) & 1) td.classList.add("on");
+            if (((word ^ orig) >>> b) & 1) td.classList.add("edited");
+            td.title = `${n} at T${s}: ${R.SIGNAL_INFO[n] || ""}`;
+            td.addEventListener("click", () => toggleBit(ir, s, b));
+            tr.append(td);
+          }
         }
-        tr.append(el("td", "desc", R.signalNames(word).join(" ") || "-"));
+        tr.append(el("td", "desc", cpu.names(word).join(" ") || "-"));
         tbody.append(tr);
         state.mcRows.push(tr);
-        if (R.has(word, "TR") || R.has(word, "HLT")) dead = true;
+        if (cpu.has(word, "TR") || cpu.has(word, "HLT")) dead = true;
       }
       table.append(tbody);
-      const shown = t < 2 ? `Fetch (shared by every instruction); IR still holds ${hex2(ir)} ${opName(ir)}` :
-        `Microcode for ${hex2(ir)} ${opName(ir)}`;
-      $("mc-title").textContent = shown;
     }
     state.mcRows.forEach((tr, s) => tr.classList.toggle("cur", s === t));
-    if (t < 2) $("mc-title").textContent = `Fetch (shared by every instruction); IR still holds ${hex2(ir)} ${opName(ir)}`;
-    else $("mc-title").textContent = `Microcode for ${hex2(ir)} ${opName(ir)}`;
+    const op = state.def.family === "eater" ? hexW(ir >> 4, 1) : hex2(ir);
+    $("mc-title").textContent = t < 2 ?
+      `Fetch (shared by every instruction); IR still holds ${hex2(ir)} ${state.opName(ir)}` :
+      `Microcode for ${op} ${state.opName(ir)}`;
   }
 
-  function originalWord(ir, t) {
-    const base = romsFor(state.set);
-    const a = (ir << 3) | t;
-    return (base.control[0][a] | (base.control[1][a] << 8) | (base.control[2][a] << 16) | (base.control[3][a] << 24)) >>> 0;
-  }
-
-  function toggleBit(ir, t, name) {
+  function toggleBit(ir, t, bit) {
     const cpu = state.cpu;
-    const word = (cpu.controlWord(ir, t) ^ ((1 << R.IDX[name]) >>> 0)) >>> 0;
+    const word = (cpu.controlWord(ir, t) ^ ((1 << bit) >>> 0)) >>> 0;
     cpu.setControlWord(ir, t, word);
-    const edits = state.edits[state.set.id] || (state.edits[state.set.id] = {});
-    const key = `${ir},${t}`;
-    if (word === originalWord(ir, t)) delete edits[key];
-    else edits[key] = word;
+    const edits = state.edits[state.variant.id] || (state.edits[state.variant.id] = {});
+    const addr = state.def.romAddr(ir, t);
+    if (word === originalWord(ir, t)) delete edits[addr];
+    else edits[addr] = word;
     state.mcKey = null;
     if (!$("export-box").hidden) showExport();
     render();
   }
 
-  function pythonLine(ir, t, word) {
-    const names = R.SIGNALS.filter((n) => R.has(word, n));
-    return `\tinstructions[0x${ir.toString(16).padStart(2, "0")}][${t}] = ${names.length ? names.join(" + ") : "0"}`;
+  function pythonNames(word) {
+    const names = [];
+    state.def.signals.forEach((n, b) => { if (n && ((word >>> b) & 1)) names.push(n); });
+    return names.length ? names.join(" + ") : "0";
   }
   function showExport() {
-    const edits = state.edits[state.set.id] || {};
-    const keys = Object.keys(edits).sort((p, q) => {
-      const [a1, b1] = p.split(",").map(Number);
-      const [a2, b2] = q.split(",").map(Number);
-      return a1 - a2 || b1 - b2;
+    const edits = state.edits[state.variant.id] || {};
+    const base = romsFor(state.variant).words;
+    const lines = Object.keys(edits).map(Number).sort((a, b) => a - b).map((addr) => {
+      const op = addr >> 3;
+      const t = addr & 7;
+      const ir = state.def.family === "eater" ? op << 4 : op;
+      const idx = state.def.family === "eater" ? `0x${op.toString(16)}` : `0x${op.toString(16).padStart(2, "0")}`;
+      return `\tinstructions[${idx}][${t}] = ${pythonNames(edits[addr])}    # ${state.opName(ir)}, was ${pythonNames(base[addr])}`;
     });
-    const lines = keys.map((k) => {
-      const [ir, t] = k.split(",").map(Number);
-      return `${pythonLine(ir, t, edits[k])}    # ${opName(ir)}, was ${R.signalNames(originalWord(ir, t)).join(" + ") || "0"}`;
-    });
-    $("export-text").value = lines.length ? lines.join("\n") : "# no edits to the " + state.set.name + " ROMs";
+    $("export-text").value = lines.length ? lines.join("\n") : `# no edits to the ${state.variant.name} ROM`;
     $("export-box").hidden = false;
   }
 
@@ -351,9 +384,13 @@
     const m = src.match(/@title\s*:\s*(.*)/);
     return m ? m[1].trim() : "Untitled";
   }
+  function isaOf(src) {
+    const m = src.match(/@isa\s*:\s*(\w+)/);
+    return m ? m[1] : state.def.isa;
+  }
 
   function loadSource(source, opts) {
-    const asm = R.assemble(source, { call: state.set.call });
+    const asm = R.assemble(source, { isa: isaOf(source), call: state.variant.call, memSize: state.def.ramSize });
     const errBox = $("asm-errors");
     errBox.textContent = "";
     if (asm.errors.length) {
@@ -375,12 +412,9 @@
 
   function buildCpu() {
     pause();
-    const cpu = new R.CPU(romsFor(state.set), { carryFlag: $("carry-select").value });
-    const edits = state.edits[state.set.id] || {};
-    for (const k of Object.keys(edits)) {
-      const [ir, t] = k.split(",").map(Number);
-      cpu.setControlWord(ir, t, edits[k]);
-    }
+    const cpu = new R.CPU(state.def, romsFor(state.variant), { carryFlag: $("carry-select").value });
+    const edits = state.edits[state.variant.id] || {};
+    for (const addr of Object.keys(edits)) cpu.words[Number(addr)] = edits[addr];
     cpu.loadProgram(state.asm.memory);
     state.cpu = cpu;
     resetTracking();
@@ -392,10 +426,44 @@
     state.warnCount = 0;
     state.msg = "";
     state.mcKey = null;
-    state.memCache.fill(-1);
+    state.memCache = new Array(state.def.ramSize).fill(-1);
     $("tape").textContent = "";
     $("warnings").textContent = "";
     render();
+  }
+
+  function fillProgramSelect() {
+    const psel = $("program-select");
+    psel.textContent = "";
+    for (const p of programsFor(state.variant)) {
+      const broken = p.broken.includes(state.variant.id) ? " (fails on this machine)" : "";
+      const o = el("option", "", titleOf(p.source) + broken);
+      o.value = p.id;
+      psel.append(o);
+    }
+  }
+
+  function selectProgram(p) {
+    state.programId = p.id;
+    state.fileName = p.file;
+    $("program-select").value = p.id;
+    exitEditor();
+    loadSource(p.source);
+  }
+
+  function switchMachine(variant, keepProgram) {
+    setVariant(variant);
+    $("romset-select").value = variant.id;
+    $("romset-select").title = variant.notes;
+    buildBoard();
+    fillProgramSelect();
+    const list = programsFor(variant);
+    const same = keepProgram && list.find((p) => p.id === state.programId);
+    if (same) selectProgram(same);
+    else if (keepProgram && state.programId === "custom" && isaOf(state.source) === variant.isa) {
+      loadSource(state.source, { keepBreakpoints: true });
+      markCustom();
+    } else selectProgram(list[0]);
   }
 
   // ------------------------------------------------------------------ listing
@@ -404,7 +472,7 @@
     box.textContent = "";
     const asm = state.asm;
     const byLine = new Map();
-    for (let a = 0; a < 256; a++) {
+    for (let a = 0; a < asm.lineOf.length; a++) {
       const ln = asm.lineOf[a];
       if (ln < 0) continue;
       if (!byLine.has(ln)) byLine.set(ln, []);
@@ -448,10 +516,10 @@
     };
     const cur = asm.lineOf[addr];
     mark(cur, "cur");
-    for (let a = addr + 1; a <= addr + 3 && a < 256; a++) {
+    for (let a = addr + 1; a <= addr + 3 && a < asm.lineOf.length; a++) {
       if (asm.opStart[a] === addr && asm.kindOf[a] === "arg" && asm.lineOf[a] !== cur) mark(asm.lineOf[a], "arg");
     }
-    if (v.drivers.some((d) => d[0] === "RAM") || R.has(v.cw, "RI")) mark(asm.lineOf[cpu.mar], "read");
+    if (v.drivers.some((d) => d[0] === "RAM") || cpu.has(v.cw, "RI")) mark(asm.lineOf[cpu.mar], "read");
     const row = state.lineEls[cur];
     if (row) {
       const box = $("listing");
@@ -464,9 +532,12 @@
   // ------------------------------------------------------------------ memory grid
   function makeMemory() {
     const box = $("memory");
+    box.textContent = "";
+    state.memCells = [];
     box.append(el("div", "h", ""));
     for (let c = 0; c < 16; c++) box.append(el("div", "h", c.toString(16).toUpperCase()));
-    for (let r = 0; r < 16; r++) {
+    const rows = state.def.ramSize / 16;
+    for (let r = 0; r < rows; r++) {
       box.append(el("div", "h", r.toString(16).toUpperCase() + "0"));
       for (let c = 0; c < 16; c++) {
         const cell = el("div", "");
@@ -475,10 +546,11 @@
         state.memCells.push(cell);
       }
     }
+    state.memCache = new Array(state.def.ramSize).fill(-1);
   }
   function renderMemory() {
     const cpu = state.cpu;
-    for (let a = 0; a < 256; a++) {
+    for (let a = 0; a < cpu.ram.length; a++) {
       const v = cpu.ram[a];
       const cell = state.memCells[a];
       if (state.memCache[a] !== v) {
@@ -489,7 +561,7 @@
       if (v === 0) cls.push("z");
       if (a === cpu.pc) cls.push("pc");
       if (a === cpu.mar) cls.push("mar");
-      if (a === cpu.sp) cls.push("sp");
+      if (state.def.hasSP && a === cpu.sp) cls.push("sp");
       if (state.written.has(a)) cls.push("wr");
       const c = cls.join(" ");
       if (cell.className !== c) cell.className = c;
@@ -498,30 +570,29 @@
 
   // ------------------------------------------------------------------ render
   function badge(m, kind, text) {
-    const b = el("span", "badge " + kind, text);
-    m.badges.append(b);
+    m.badges.append(el("span", "badge " + kind, text));
   }
 
   function describe(v) {
+    const cpu = state.cpu;
+    const w = v.cw;
+    if (cpu.has(w, "HLT")) return "HLT: the clock stops";
     const parts = [];
-    const cw = v.cw;
-    if (R.has(cw, "HLT")) return "HLT: the clock stops";
     const dst = [];
-    if (R.has(cw, "AI")) dst.push("A");
-    if (R.has(cw, "BI")) dst.push("B");
-    if (R.has(cw, "II")) dst.push("IR");
-    if (R.has(cw, "MI")) dst.push("MAR");
-    if (R.has(cw, "SPI")) dst.push("SP");
-    if (R.has(cw, "OI")) dst.push("OUT");
-    if (R.has(cw, "RI")) dst.push("RAM[MAR]");
+    if (cpu.has(w, "AI")) dst.push("A");
+    if (cpu.has(w, "BI")) dst.push("B");
+    if (cpu.has(w, "II")) dst.push("IR");
+    if (cpu.has(w, "MI")) dst.push("MAR");
+    if (cpu.has(w, "SPI")) dst.push("SP");
+    if (cpu.has(w, "OI")) dst.push("OUT");
+    if (cpu.has(w, "RI")) dst.push("RAM[MAR]");
     if (v.load) dst.push("PC");
-    const src = v.drivers.map((d) => (d[0] === "ALU" ? `ALU(${v.alu.name})` : d[0])).join(" + ");
+    const src = v.drivers.map((d) => (d[0] === "ALU" || d[0] === "LOGIC" ? `${d[0]}(${d[0] === "LOGIC" ? R.LOGIC_OPS[v.alu.lop] : (v.alu.adder !== undefined ? (v.alu.su ? "A-B" : "A+B") : v.alu.name)})` : d[0])).join(" + ");
     if (src || dst.length) parts.push(`${src || "nothing"} ${hex2(v.bus)} -> ${dst.join(", ") || "nobody"}`);
-    if (R.has(cw, "CE") && !v.load) parts.push("PC + 1");
-    const jumpBits = ["J", "JZ", "JC", "JLZ"].filter((n) => R.has(cw, n));
-    if (jumpBits.length && !v.load) parts.push("jump not taken");
-    if (R.has(cw, "FI")) parts.push(`flags <- S${v.alu.sign} C${v.alu.carry} Z${v.alu.zero}`);
-    if (R.has(cw, "TR")) parts.push("T-state reset");
+    if (cpu.has(w, "CE") && !v.load) parts.push("PC + 1");
+    if (["J", "JZ", "JC", "JLZ"].some((n) => cpu.has(w, n)) && !v.load) parts.push("jump not taken");
+    if (cpu.has(w, "FI")) parts.push(state.def.unit === "181" ? `flags <- S${v.alu.sign} C${v.alu.carry} Z${v.alu.zero}` : "flags <- from A on the falling edge");
+    if (cpu.has(w, "TR")) parts.push("T-state reset");
     return parts.join(" · ") || "idle step";
   }
 
@@ -530,17 +601,16 @@
     if (!cpu) return;
     const v = cpu.peek();
     const drivers = new Set(v.drivers.map((d) => d[0]));
-    const driverOf = { sp: "SP", ram: "RAM", ir: "IR", pc: "PC", a: "A", alu: "ALU", b: "B" };
 
     for (const m of Object.values(mods)) {
       const s = m.spec;
       m.badges.textContent = "";
       let drive = false;
       let latch = false;
-      if (driverOf[s.id] && drivers.has(driverOf[s.id])) { drive = true; badge(m, "drive", "-> bus"); }
-      for (const n of s.ins || []) if (R.has(v.cw, n)) { latch = true; badge(m, "latch", "<- bus"); }
+      if ((s.out && drivers.has(s.out)) || (s.out2 && drivers.has(s.out2))) { drive = true; badge(m, "drive", "-> bus"); }
+      for (const n of s.ins || []) if (cpu.has(v.cw, n)) { latch = true; badge(m, "latch", "<- bus"); }
       if (s.id === "pc") {
-        if (v.load) { latch = true; badge(m, "latch", "<- bus (jump)"); } else if (R.has(v.cw, "CE")) badge(m, "latch", "+1");
+        if (v.load) { latch = true; badge(m, "latch", "<- bus (jump)"); } else if (cpu.has(v.cw, "CE")) badge(m, "latch", "+1");
       }
       m.box.classList.toggle("drive", drive && !cpu.halted);
       m.box.classList.toggle("latch", latch && !cpu.halted);
@@ -551,7 +621,6 @@
       }
     }
 
-    // clock and T-state counter
     const ck = mods.clock;
     ck.clk.classList.toggle("on", state.running && !cpu.halted);
     ck.hlt.classList.toggle("on", cpu.halted);
@@ -560,23 +629,24 @@
     const ts = mods.tstate;
     ts.tleds.forEach((l, i) => l.classList.toggle("on", i === cpu.t));
     ts.value.innerHTML = `<b>T${cpu.t}</b>`;
-    ts.note.textContent = `ROM address ${hexW((cpu.ir << 3) | cpu.t, 3)}`;
-    // registers' notes
-    mods.sp.note.textContent = cpu.sp ? `points at ${hex2(cpu.sp)} = ${hex2(cpu.ram[cpu.sp])}` : "";
+    ts.note.textContent = `ROM address ${hexW(state.def.romAddr(cpu.ir, cpu.t), 3)}`;
+    if (mods.sp) mods.sp.note.textContent = cpu.sp ? `points at ${hex2(cpu.sp)} = ${hex2(cpu.ram[cpu.sp])}` : "";
     mods.ram.note.textContent = `RAM[${hex2(cpu.mar)}]`;
-    mods.ir.note.textContent = `${opName(cpu.ir)}${cpu.t < 2 ? " (previous; fetch in progress)" : ""}`;
+    mods.ir.note.textContent = `${state.opName(cpu.ir)}${cpu.t < 2 ? " (previous; fetch in progress)" : ""}`;
     mods.pc.note.textContent = "jump LED lit = no jump";
     mods.pc.jump.classList.toggle("on", !v.load);
-    const a = v.alu;
-    mods.alu.note.textContent = `${a.name} · S=${a.s.toString(2).padStart(4, "0")} M=${a.m} Cn=${a.cnPin} L=${a.l.toString(2).padStart(3, "0")} · carry ${a.carry}`;
+    mods.alu.note.textContent = `${v.alu.name} · ${v.alu.detail}`;
     mods.a.note.textContent = cpu.a >= 128 ? `signed ${cpu.a - 256}` : "";
     mods.b.note.textContent = cpu.b >= 128 ? `signed ${cpu.b - 256}` : "";
-    // flags: the LEDs sit after the INV gates, as on the board
-    const f = v.shownFlags;
-    setLeds(mods.flags.fleds, (f.s << 2) | (f.c << 1) | f.z);
-    mods.flags.value.innerHTML = `stored <b>S${cpu.flags.s} C${cpu.flags.c} Z${cpu.flags.z}</b>`;
-    mods.flags.note.textContent = R.has(v.cw, "INV") ? "INV is on: the LEDs show the inverted flags" : "";
-    // output
+    if (state.def.hasFlags) {
+      const f = v.shownFlags;
+      setLeds(mods.flags.fleds, (f.s << 2) | (f.c << 1) | f.z);
+      mods.flags.value.innerHTML = `stored <b>S${cpu.flags.s} C${cpu.flags.c} Z${cpu.flags.z}</b>`;
+      mods.flags.note.textContent = cpu.has(v.cw, "INV") ? "INV is on: the LEDs show the inverted flags" : "";
+    } else {
+      mods.flags.value.textContent = "";
+      mods.flags.note.textContent = `no flags register: JC jumps when A bit 7 is set (now ${(cpu.a >> 7) & 1})`;
+    }
     const text = formatDisplay(cpu.out, state.displayMode);
     mods.out.digits.forEach((segs, i) => {
       const on = GLYPH[text[i]] || "";
@@ -585,7 +655,6 @@
     mods.out.value.innerHTML = `<b>${hex2(cpu.out)}</b> ${cpu.out}`;
     mods.out.note.textContent = `${cpu.outputs.length} outputs`;
 
-    // bus
     setLeds(bus.leds, v.bus);
     bus.wires.forEach((w, i) => w.classList.toggle("on", ((v.bus >> (7 - i)) & 1) === 1));
     bus.value.textContent = `${hex2(v.bus)} ${v.bus}`;
@@ -593,17 +662,21 @@
       v.drivers.length > 1 ? `CONFLICT: ${v.drivers.map((d) => d[0]).join(" + ")}` : `driven by ${v.drivers[0][0]}`;
     bus.driver.classList.toggle("conflict", v.drivers.length > 1);
 
-    // control word
-    const addr = (cpu.ir << 3) | cpu.t;
-    $("cw-addr").textContent = `address ${hexW(addr, 3)} = IR ${hex2(cpu.ir)} << 3 | T${cpu.t} · word ${hexW(v.cw, 8)}`;
+    const addr = state.def.romAddr(cpu.ir, cpu.t);
+    const digits = Math.ceil(state.def.width / 4);
+    $("cw-addr").textContent = `ROM address ${hexW(addr, 3)} · word ${hexW(v.cw, digits)}`;
     cw.groups.forEach((grp) => {
-      const byte = (v.cw >>> (8 * (grp.g.rom - 1))) & 0xff;
-      setLeds(grp.leds, byte);
-      grp.labels.forEach((l, i) => l.classList.toggle("on", ((byte >> (7 - i)) & 1) === 1));
-      grp.addr.textContent = hex2(byte);
+      grp.leds.forEach((led, i) => {
+        const on = ((v.cw >>> grp.g.bits[i]) & 1) === 1;
+        led.classList.toggle("on", on);
+        grp.labels[i].classList.toggle("on", on);
+      });
+      const hi = grp.g.bits[0];
+      const lo = grp.g.bits[grp.g.bits.length - 1];
+      grp.addr.textContent = hex2((v.cw >>> lo) & ((1 << (hi - lo + 1)) - 1));
     });
 
-    renderMicrocode(false);
+    renderMicrocode();
     highlightListing(v);
     renderMemory();
     renderTape();
@@ -611,7 +684,8 @@
 
     const instrAddr = cpu.t === 0 && !cpu.halted ? cpu.pc : cpu.instrAddr;
     const op = cpu.t < 2 && !cpu.halted ? cpu.ram[instrAddr] : cpu.ir;
-    $("status-step").textContent = `${cpu.halted ? "HALTED · " : ""}T${cpu.t} of ${opName(op)} (${hex2(op)}) at ${hex2(instrAddr)}`;
+    $("status-machine").textContent = state.variant.name;
+    $("status-step").textContent = `${cpu.halted ? "HALTED · " : ""}T${cpu.t} of ${state.opName(op)} (${hex2(op)}) at ${hex2(instrAddr)}`;
     $("status-desc").textContent = describe(v);
     $("status-msg").textContent = state.msg;
     const btn = $("btn-run");
@@ -635,7 +709,6 @@
     state.tapeCount = outs.length;
     while (tape.childElementCount > 300) tape.firstChild.remove();
     if (outs.length) tape.scrollTop = tape.scrollHeight;
-    // summary
     let sum = "no expected list";
     if (exp) {
       let bad = -1;
@@ -654,14 +727,13 @@
     if (state.warnCount > cpu.warnings.length) { list.textContent = ""; state.warnCount = 0; }
     for (let i = state.warnCount; i < cpu.warnings.length && i < 200; i++) {
       const w = cpu.warnings[i];
-      list.append(el("li", "", `cycle ${w.cycle}, ${opName(w.ir)} T${w.t} at ${hex2(w.instrAddr)}: ${w.text}`));
+      list.append(el("li", "", `cycle ${w.cycle}, ${state.opName(w.ir)} T${w.t} at ${hex2(w.instrAddr)}: ${w.text}`));
     }
     state.warnCount = Math.min(cpu.warnings.length, 200);
     $("warn-count").textContent = cpu.warnings.length ? `${cpu.warnings.length}` : "none";
   }
 
   // ------------------------------------------------------------------ running
-  // One clock pulse, with the pause checks. Returns false when the run should stop.
   function pulse(checkBreak) {
     const cpu = state.cpu;
     if (cpu.halted) { state.msg = haltMessage(); return false; }
@@ -672,7 +744,7 @@
     const mar = cpu.mar;
     const info = cpu.step();
     if (!info) return false;
-    if (R.has(info.cw, "RI") && !info.halt) state.written.add(mar);
+    if (cpu.has(info.cw, "RI") && !info.halt) state.written.add(mar);
     if (info.halt) { state.msg = haltMessage(); return false; }
     if (info.output !== undefined && state.expect && $("opt-mismatch").checked) {
       const i = cpu.outputs.length - 1;
@@ -702,7 +774,7 @@
     state.lastTs = ts;
     const max = state.speed === Infinity;
     state.budget += max ? 1e9 : state.speed * dt;
-    let n = Math.floor(state.budget);
+    const n = Math.floor(state.budget);
     state.budget -= n;
     const t0 = performance.now();
     for (let i = 0; i < n; i++) {
@@ -720,7 +792,7 @@
     if (state.running || state.cpu.halted) return;
     state.running = true;
     state.msg = "";
-    state.resumeStep = true; // don't stop on the breakpoint we're sitting on
+    state.resumeStep = true;
     state.budget = 0;
     state.lastTs = performance.now();
     render();
@@ -729,7 +801,6 @@
   function pause() {
     state.running = false;
   }
-
   function stepClock() {
     pause();
     state.msg = "";
@@ -748,7 +819,6 @@
     render();
   }
 
-  // speed slider: 0..60 -> 1 Hz .. 1 MHz (log), 61 -> max
   function setSpeedFromSlider() {
     const v = Number($("speed").value);
     state.speed = v >= 61 ? Infinity : Math.round(Math.pow(10, v / 10));
@@ -759,41 +829,21 @@
 
   // ------------------------------------------------------------------ setup
   function init() {
-    makeColumn(LEFT, $("col-left"));
-    makeColumn(RIGHT, $("col-right"));
-    makeBus();
-    makeControlWord();
-    makeMemory();
-
-    const psel = $("program-select");
-    for (const p of D.programs) {
-      const o = el("option", "", titleOf(p.source));
-      o.value = p.id;
-      psel.append(o);
-    }
-    psel.addEventListener("change", () => {
-      const p = D.programs.find((q) => q.id === psel.value);
-      if (!p) return;
-      state.programId = p.id;
-      state.fileName = p.file;
-      exitEditor();
-      loadSource(p.source);
-    });
-
     const rsel = $("romset-select");
-    for (const s of D.romSets) {
-      const o = el("option", "", s.name);
-      o.value = s.id;
-      o.title = s.notes;
+    for (const m of D.machines) {
+      const o = el("option", "", m.name);
+      o.value = m.id;
+      o.title = m.notes;
       rsel.append(o);
     }
     rsel.addEventListener("change", () => {
-      state.set = D.romSets.find((s) => s.id === rsel.value);
-      rsel.title = state.set.notes;
-      $("export-box").hidden = true;
-      loadSource(state.source, { keepBreakpoints: true });
+      const v = D.machines.find((m) => m.id === rsel.value);
+      if (v) switchMachine(v, true);
     });
-    rsel.title = state.set.notes;
+    $("program-select").addEventListener("change", () => {
+      const p = D.programs.find((q) => q.id === $("program-select").value);
+      if (p) selectProgram(p);
+    });
 
     $("btn-reset").addEventListener("click", () => { pause(); state.cpu.reset(); resetTracking(); });
     $("btn-reload").addEventListener("click", () => { loadSource(state.source, { keepBreakpoints: true }); });
@@ -805,16 +855,15 @@
 
     $("btn-export").addEventListener("click", showExport);
     $("btn-revert").addEventListener("click", () => {
-      delete state.edits[state.set.id];
+      delete state.edits[state.variant.id];
       $("export-box").hidden = true;
       loadSource(state.source, { keepBreakpoints: true });
     });
     $("carry-select").addEventListener("change", () => {
-      state.cpu.hw.carryFlag = $("carry-select").value;
+      state.cpu.opts.carryFlag = $("carry-select").value;
       render();
     });
 
-    // editor
     $("btn-edit").addEventListener("click", () => {
       $("editor-text").value = state.source;
       $("listing").hidden = true;
@@ -849,7 +898,6 @@
       e.target.value = "";
     });
 
-    // theme
     const setTheme = (t) => {
       document.documentElement.dataset.theme = t;
       $("btn-theme").textContent = t === "night" ? "Light" : "Night";
@@ -860,7 +908,6 @@
     setTheme(saved);
     $("btn-theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "night" ? "light" : "night"));
 
-    // keys
     document.addEventListener("keydown", (e) => {
       const tag = (e.target.tagName || "").toLowerCase();
       if (tag === "textarea" || tag === "input" || tag === "select" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -872,22 +919,13 @@
 
     $("built").textContent = `Build ${D.built}.`;
 
-    // Optional link state: #program=collatz&microcode=h01&cycles=500&display=shex
+    // Link state: #machine=eater&program=eater_multiply&cycles=50&display=shex ("microcode" works too)
     const params = new URLSearchParams(location.hash.slice(1));
-    const want = D.programs.find((p) => p.id === params.get("program"));
-    if (want) {
-      state.programId = want.id;
-      state.source = want.source;
-      state.fileName = want.file;
-      psel.value = want.id;
-    }
-    const wantSet = D.romSets.find((s) => s.id === params.get("microcode"));
-    if (wantSet) {
-      state.set = wantSet;
-      rsel.value = wantSet.id;
-      rsel.title = wantSet.notes;
-    }
-    loadSource(state.source);
+    const wantM = D.machines.find((m) => m.id === (params.get("machine") || params.get("microcode"))) || D.machines[0];
+    setVariant(wantM);
+    const wantP = programsFor(wantM).find((p) => p.id === params.get("program"));
+    if (wantP) state.programId = wantP.id;
+    switchMachine(wantM, !!wantP);
     if (/^[us](dec|hex|oct)$/.test(params.get("display") || "")) {
       state.displayMode = params.get("display");
       mods.out.modeSelect.value = state.displayMode;
@@ -896,7 +934,7 @@
     while (state.cpu.cycle < cycles && !state.cpu.halted) {
       const mar = state.cpu.mar;
       const info = state.cpu.step();
-      if (info && R.has(info.cw, "RI") && !info.halt) state.written.add(mar);
+      if (info && state.cpu.has(info.cw, "RI") && !info.halt) state.written.add(mar);
     }
     render();
   }

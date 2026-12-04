@@ -1,4 +1,7 @@
 // @title: H0.2 instruction fixes (NOT, B_OUT, OUTI, CMPI 14, CMP_NLD)
+// @isa: rmx
+// @machines: h02 h01
+// @broken-on: h01
 // @expect: 15 250 5 3 1 1 77
 // @halts: yes
 // @display: udec

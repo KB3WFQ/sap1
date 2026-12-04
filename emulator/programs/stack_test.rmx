@@ -1,4 +1,7 @@
 // @title: Stack instruction test
+// @isa: rmx
+// @machines: h02 h01
+// @broken-on: h01
 // @expect: 224 240 3 2 1 240 9 239 9 240 1 42 237 7 240 99
 // @halts: yes
 // @display: udec

@@ -1,0 +1,13 @@
+// @title: Ben Eater: 28 + 14 = 42
+// @isa: eater
+// @machines: eater
+// @expect: 42
+// @halts: yes
+// @display: udec
+// logisim/sap1_ben_eater/programs/42.ram, written out.
+0x0: LDA 15     (0x1f)  // A = 28
+0x1: ADD 14     (0x2e)  // A = 28 + 14
+0x2: OUT        (0xe0)
+0x3: HLT        (0xf0)
+0xe: .byte 14
+0xf: .byte 28

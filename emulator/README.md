@@ -1,48 +1,66 @@
 # RMX emulator and dashboard
 
-A clock-level model of the 8-bit breadboard computer, driven by its real control ROM images, and a static web front panel for it.
+Clock-level models of every machine in this repo, each driven by its own control ROM contents, and a static web front panel that switches between them.
 
 | Path | What |
 |---|---|
-| `emulator/rmx_core.js` | CPU model (bus, two 74LS181s, shift ROM, flags, jump logic, T-state counter) and the RMX assembler. Browser and Node. |
-| `emulator/programs/*.rmx` | Fibonacci and primes (as listed in the videos), Collatz, a stack test, an H0.2 fixes test. Each has `@expect` outputs. |
-| `emulator/run_tests.js` | Runs every program on both ROM sets. |
-| `emulator/build_web.py` | Regenerates the ROMs, copies the core into `dashboard/`, writes `dashboard/rmx_data.js`. |
-| `emulator/roms_as_built/` | The 2018 (H0.1) ROM images, as on GitHub. |
+| `emulator/rmx_core.js` | The machines (bus, ALU, flags, jump logic, T-state counter per design) and their assemblers. Browser and Node. |
+| `emulator/programs/*.rmx` | Programs with `@isa`, `@machines`, `@broken-on` and `@expect` metadata. |
+| `emulator/run_tests.js` | Runs every program on every machine it lists, using the same `dashboard/rmx_data.js` the page loads. |
+| `emulator/build_web.py` | Regenerates the hardware ROMs, reads the Logisim ROMs out of the `.circ` files, copies the core into `dashboard/`, writes `dashboard/rmx_data.js`. |
+| `emulator/roms_as_built/` | The 2018 (H0.1) hardware ROM images, as on GitHub. |
 | `emulator/check_shipped_roms.py` | Re-runs a Python 2 ROM generator under Python 3 and compares it with the shipped `.bin`. |
+| `emulator/tools/circ_summary.py`, `circ_region.py` | Read a Logisim `.circ`: component list, tunnels, and the wiring inside a box. |
 | `dashboard/` | The web page. Static files only: open `index.html` from disk or copy the folder to any web server. |
+
+## Machines
+
+| Machine | Source | What it is |
+|---|---|---|
+| Hardware, H0.2 | `hardware/roms/control_rom.py` | The breadboard computer with the fixed microcode. |
+| Hardware, H0.1 | `emulator/roms_as_built/` | The same board with the 2018 ROMs. |
+| Logisim 8-bit, ROM from generator | `logisim/sap1/` (`instruction_rom.py`, logic ROMs from `sap1.circ`) | The Logisim design the hardware grew from. |
+| Logisim 8-bit, ROM as saved | `logisim/sap1/sap1.circ` | The same circuit with the ROM exactly as saved. |
+| Logisim Ben Eater + JLZ | `logisim/sap1_ben_eater/sap1_ben_eater.circ` | Ben Eater's SAP-1. `sap1_16_byte_ram.circ` and its folder are byte-identical. |
+
+What the circuits showed (traced with the tools above):
+
+- **Ben Eater + JLZ:** 16 bytes of RAM, 4-bit PC and MAR, 4-bit opcodes (ROM address = opcode nibble × T-state), adder + SU inverter, no flags register. The control line called JC selects A bit 7 as the jump condition: the README's "JLZ added". The T-state decoder clears the counter at T5, so instructions are 5 steps.
+- **Logisim 8-bit:** 24-bit control word, adder + SU, and two logic ROMs addressed by the op (L2..L0) plus a nibble of A and of B: AND/OR/XOR per nibble, and NOT/SHL/SHR/SAR on the whole of A. The S/C/Z register latches on the falling edge from the A register (S = A bit 7, Z = A is 0). An 8-way mux on the op picks the carry: the adder's carry, A bit 7 for SHL, A bit 0 for SHR/SAR. AND/OR/XOR/NOT leave that input unconnected. TR clears the T counter at once.
+- **The saved `sap1.circ` ROM differs from `instruction_rom.py` in one word:** STA's T5 is `RO + AI + CE` instead of `RI + AO + CE`, so in the saved circuit STA reads RAM into A instead of writing it. The `.rom` file has the same word. Every other ROM in both circuits matches its generator and its `.rom` file.
+- The hardware's Fibonacci and primes listings run unchanged on the Logisim 8-bit design (with the generator's ROM), in fewer clock cycles.
 
 ## Use
 
 ```
-python3 emulator/build_web.py              # after editing control_rom.py or a program
-node emulator/run_tests.js                 # both ROM sets; H0.1 is expected to fail the stack tests
-node emulator/run_tests.js working         # H0.2 only
+python3 emulator/build_web.py              # after editing a ROM generator or a program
+node emulator/run_tests.js                 # every machine; results marked @broken-on are expected to fail
+node emulator/run_tests.js h02 eater       # some machines only
 ```
 
 Node is in the `devtools` conda env (`/home/robbie/miniforge3/envs/devtools/bin/node`).
 
-Results on 2026-12-04: H0.1 runs Fibonacci and primes correctly, and fails Collatz and the stack test at the first CALL. H0.2 passes all five programs.
+Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware programs. H0.1 fails only the stack and fixes tests. The Logisim 8-bit design passes Fibonacci, primes, the SAR test and the blinky with the generator's ROM, and fails Fibonacci and primes with the saved ROM (STA). The Ben Eater design passes its 5 programs.
 
 ## Dashboard
 
+- **Machine** picks the design; the board, control word, microcode grid, memory map and program list follow it.
 - **Step clock** pulses the clock once; the panel shows the step about to be clocked: control word, bus, ALU output.
 - Modules outlined orange drive the bus this step, green ones latch it.
-- **Microcode** shows the current instruction's 8 steps. Clicking a cell toggles that bit in the browser's copy of the ROMs; **Export edits** prints the matching `control_rom.py` lines.
+- **Microcode** shows the current instruction's 8 steps. Clicking a cell toggles that bit in the browser's copy of the ROM; **Export edits** prints lines for that machine's generator.
 - The listing highlights the instruction being executed (yellow), its argument bytes (pale) and the byte RAM is reading (blue bar). Click a line number for a breakpoint.
 - Programs can be edited, opened and downloaded as `.rmx`. Nothing leaves the browser.
-- Link state: `index.html#program=collatz&microcode=h01&cycles=500&display=shex`.
+- Link state: `index.html#machine=eater&program=eater_multiply&cycles=50&display=shex`.
 
 ## Assembler
 
-It reads the hand-written listing format as is (`0x05: STA (0x03)` then `0x06: 0xf1`; `(label)` lines; `0xf0: name` variables) and checks every `(0x..)` opcode against the ISA. It also takes label style: `loop: A_OUT`, `STA tmp`, `CALL step`, `.org`, `.byte`. Comments: `//`, `;`, `#`. Metadata comments: `// @title:`, `// @expect:`, `// @halts:`, `// @display:`.
+Each program names its instruction set with `@isa`: `rmx` (hardware), `logisim8`, or `eater`. The assembler reads the hand-written listing format as is (`0x05: STA (0x03)` then `0x06: 0xf1`; `(label)` lines; `0xf0: name` variables) and checks every `(0x..)` opcode. It also takes label style: `loop: A_OUT`, `STA tmp`, `CALL step`, `.org`, `.byte`. Comments: `//`, `;`, `#`. Metadata: `@title`, `@isa`, `@machines`, `@broken-on`, `@expect`, `@halts`, `@display`.
 
 ## Model assumptions (check against the board)
 
-- Flags latch the ALU result of the same step. The board clocks the flags register on the falling edge; the results in the videos (Fibonacci stops at 89, primes) match this model.
-- The carry flag stores the 74LS181 carry-out pin (low on a carry) by default. A dashboard option switches to the true carry. No bundled program uses JC or JNC.
-- Shift ops take the carry from bit 7 (left) or bit 0 (right). L = 111 is treated as left.
-- A T-state-reset step uses one clock cycle.
+- Hardware: flags latch the ALU result of the same step. The board clocks the flags register on the falling edge; the results in the videos (Fibonacci stops at 89, primes) match this model.
+- Hardware: the carry flag stores the 74LS181 carry-out pin (low on a carry) by default; a dashboard option switches to the true carry. Shift ops take the carry from bit 7 (left) or bit 0 (right).
+- Hardware: a T-state-reset step uses one clock cycle.
 
 ## The CALL decision
 

@@ -1,0 +1,14 @@
+// @title: Ben Eater: count by 3
+// @isa: eater
+// @machines: eater
+// @expect: 3 6 9 12 15 18 21 24 27 30 33 36 39 42 45 48 51 54 57 60
+// @halts: no
+// @display: udec
+// logisim/sap1_ben_eater/programs/count_by_3.ram, written out. Wraps past 255.
+0x0: LDI 3      (0x53)
+0x1: STA 15     (0x4f)  // RAM[15] = 3
+0x2: LDI 0      (0x50)
+0x3: ADD 15     (0x2f)  // A = A + 3
+0x4: OUT        (0xe0)
+0x5: JMP 3      (0x63)
+0xf: .byte 3
