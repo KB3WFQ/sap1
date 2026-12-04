@@ -124,10 +124,15 @@ function trace(variant, prog) {
     // where the video ends
     if (cpu.halted) continue;                                   // record the halted snapshot next
     if (cpu.cycle >= LIMIT) { stop = "limit"; snaps.push(null); break; }
-    if (!expect) { if (cpu.cycle >= 3000) { stop = "limit"; snaps.push(null); break; } continue; }
+    // one pass only, never a second run through: a program with no outputs ends when it jumps back to its start
+    if (!expect) {
+      if (cpu.t === 0 && cpu.pc === 0 && cpu.instrCount > 0) { stop = "done"; snaps.push(null); break; }
+      if (cpu.cycle >= 3000) { stop = "limit"; snaps.push(null); break; }
+      continue;
+    }
     if (firstBad >= 0) {
-      // a wrong output: let it run on for six more outputs, so the fault is plain
-      if (n >= firstBad + 7 || cpu.cycle >= badSnap + 20000) { stop = "wrong"; snaps.push(null); break; }
+      // a wrong output: stop once that instruction finishes
+      if (cpu.t === 0 || cpu.cycle >= badSnap + 20000) { stop = "wrong"; snaps.push(null); break; }
       continue;
     }
     if (!halts && n >= expect.length && cpu.t === 0) { stop = "done"; snaps.push(null); break; }

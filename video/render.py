@@ -868,6 +868,8 @@ class Video:
 
     def stop_text(self):
         r = self.res
+        if r["stop"] == "done" and not self.p["expect"]:
+            return "back at the start: one pass done"
         return {"done": "the program loops on; the expected list is complete",
                 "wrong": "the output went wrong", "stuck": "no more output", "limit": "end of the recording"}.get(r["stop"], "")
 
@@ -1045,8 +1047,8 @@ class Video:
         cyc = f"{r['cycles']:,} clock cycles, {r['instructions']:,} instructions"
         if not exp:
             tag, tagc = "DONE", C["accent"]
-            head = f"Ran {r['cycles']:,} clock cycles"
-            detail = "This program only drives the bus; it has no output to check."
+            head = f"One pass: {r['cycles']:,} clock cycles"
+            detail = "This program only drives the bus; it has no output to check. Then it jumps back to the start."
         elif fb < 0 and not p["broken"]:
             tag, tagc = "PASS", C["ok"]
             head = (f"All {len(exp)} outputs match the expected list" if len(exp) > 1 else

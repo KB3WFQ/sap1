@@ -1,7 +1,7 @@
 // @title: Logisim 8-bit: arithmetic shift right test
 // @isa: logisim8
 // @machines: logisim8gen logisim8
-// @expect: 192 224 240 248 252 254 255 192 224 240
+// @expect: 192 224 240 248 252 254 255
 // @halts: no
 // @display: udec
 // logisim/sap1/programs/sar_test.ram, written out. SAR keeps the sign bit, so 0x80

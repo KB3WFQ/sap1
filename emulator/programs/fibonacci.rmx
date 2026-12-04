@@ -2,7 +2,7 @@
 // @isa: rmx
 // @machines: h02 h01 logisim8gen logisim8
 // @broken-on: logisim8
-// @expect: 0 1 1 2 3 5 8 13 21 34 55 89 0 1 1 2 3 5 8 13 21 34 55 89
+// @expect: 0 1 1 2 3 5 8 13 21 34 55 89
 // @halts: no
 // @display: udec
 // Listing as in hardware/programs/fibonacci.txt. Prints 0 through 89, then the
