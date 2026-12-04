@@ -1,0 +1,21 @@
+# One-minute videos of every program on every machine
+
+`trace.js` runs each program on each machine it lists, with the same emulator core and data as the web dashboard, and records every clock cycle. `render.py` turns one trace into a 3840 x 2160, 30 fps, 60-second H.264 video in the dashboard's layout (Night theme):
+
+- 0-3 s: title card.
+- Then the clock steps at 1.5 Hz for about 14 s, with a caption for every step (what drives the bus, what latches it, the control lines on), and speeds up over 8 s so the run ends inside the minute. Short programs run slowly the whole way.
+- Once the clock is faster than the frame rate, each LED glows for the share of the frame it was lit, and the listing marks the lines that ran.
+- The output tape fills in against the program's `@expect` list.
+- Last 6 s: a PASS / FAIL / DONE card with the reason for the known failures (the 2018 ROMs, the Logisim ROM before the STA fix).
+
+```
+node video/trace.js video/traces                       # all machine:program pairs (or list some: h02:primes)
+python3 video/render.py video/traces/h02__primes.json video/out/h02__primes.mp4
+python3 video/render.py TRACE OUT.mp4 --no-video --stills 200,1400   # check frames as PNG
+python3 video/render.py TRACE OUT.mp4 --thumb OUT.jpg                # 1280 x 720 thumbnail
+python3 video/render_queue.py NAME ...                 # a list of traces into video/out/, skipping finished ones
+```
+
+Needs Python 3 with Pillow and NumPy, ffmpeg with libx264 (`FFMPEG=` to pick one), Lato and DejaVu Sans Mono (looked up in `video/fonts/` first, then the usual system folders). Display names (Title Case) are in `names.py`.
+
+Cost: about 4 minutes per video on a 2-core / 4-thread i3 (x264 `-preset slow -crf 16`); about 55 MB per video.

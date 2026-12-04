@@ -1,1 +1,6 @@
 youtube
+video/traces/
+video/out/
+video/host_sync.sh
+video/upload_notes.py
+__pycache__/
