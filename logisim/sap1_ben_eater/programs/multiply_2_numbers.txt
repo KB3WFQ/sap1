@@ -16,4 +16,4 @@ data
 C: 01                        // constant used for fast subtraction of 1 from 2nd argument
 D: 00                        // result; must be manually set to zero
 E: 03                        // first argument for multiplication
-F: 05                        // 2nd argument for multiplication (will be overwritten by program)
+F: 04                        // 2nd argument for multiplication (will be overwritten by program)
