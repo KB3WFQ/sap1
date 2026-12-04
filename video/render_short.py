@@ -27,9 +27,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 UW, UH = 540, 960
 
 # The R3 tile, burned into every frame and the cover, the same 104 px as the channel's other Shorts (they put it at
-# the top left; here the title is there, so top right). The logo isn't in this repo: put r3-mark-tile-dark-256.png in
-# video/assets/ (git-ignored) or point R3_LOGO at it.
-LOGO = pathlib.Path(os.environ.get("R3_LOGO", HERE / "assets" / "r3-mark-tile-dark-256.png"))
+# the top left; here the title is there, so top right). On this dark layout the white tile (black-and-red mark on
+# white) reads better than the dark one the camera Shorts use. The logo isn't in this repo: put
+# r3-mark-tile-light-256.png in video/assets/ (git-ignored) or point R3_LOGO at it.
+LOGO = pathlib.Path(os.environ.get("R3_LOGO", HERE / "assets" / "r3-mark-tile-light-256.png"))
 LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 56 - 104, 110   # pixels
 # The opening splash shows the full R3 logo (logo A, dark-background colours) in the middle instead of the tile.
 FULL_LOGO = pathlib.Path(os.environ.get("R3_FULL_LOGO", HERE / "assets" / "r3-logo-color-dark-1024.png"))
