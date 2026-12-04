@@ -1179,6 +1179,8 @@ def main(cls=None):
     ap.add_argument("--stills", default="", help="comma-separated frame numbers to save as PNG next to OUT")
     ap.add_argument("--crf", type=int, default=16)
     ap.add_argument("--preset", default="slow")
+    ap.add_argument("--encoder", choices=["x264", "nvenc"], default="x264",
+                    help="nvenc: the NVIDIA GPU encoder (needs a shell that can see the GPU)")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--no-video", action="store_true", help="only the stills")
     ap.add_argument("--thumb", default=None, help="write a 1280x720 JPEG thumbnail here instead of a video")
@@ -1213,7 +1215,9 @@ def main(cls=None):
                # encoder, so -color_primaries/-color_trc alone came out "unknown"
                "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
                       "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
-               "-c:v", "libx264", "-preset", a.preset, "-crf", str(a.crf), "-tune", "animation",
+               *(["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", str(a.crf + 2), "-b:v", "0",
+                  "-spatial-aq", "1"] if a.encoder == "nvenc" else
+                 ["-c:v", "libx264", "-preset", a.preset, "-crf", str(a.crf), "-tune", "animation"]),
                "-profile:v", "high", "-level:v", "5.1", "-g", "15", "-bf", "2", "-rc-lookahead", "20",
                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]

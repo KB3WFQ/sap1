@@ -22,6 +22,7 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--preset", default="slow")
     ap.add_argument("--short", action="store_true", help="vertical 1080x1920 Shorts (render_short.py, out_short/)")
+    ap.add_argument("--encoder", choices=["x264", "nvenc"], default="x264", help="nvenc: the NVIDIA GPU encoder")
     a = ap.parse_args()
     out = HERE / ("out_short" if a.short else "out")
     script = HERE / ("render_short.py" if a.short else "render.py")
@@ -34,7 +35,7 @@ def main():
         part = out / f"{name}.part.mp4"
         t0 = time.time()
         cmd = [sys.executable, str(script), str(HERE / "traces" / f"{name}.json"), str(part),
-               "--preset", a.preset]
+               "--preset", a.preset, "--encoder", a.encoder]
         if a.threads:
             cmd += ["--threads", str(a.threads)]
         rc = subprocess.call(cmd)
