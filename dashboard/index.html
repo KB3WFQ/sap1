@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8-Bit Breadboard Computer Emulator</title>
+<meta name="description" content="A clock-by-clock emulator of an 8-bit TTL breadboard computer, driven by its real control ROMs. Runs entirely in your browser.">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>8-Bit Breadboard Computer</h1>
+    <p class="sub">Clock-by-clock emulator, driven by the real control ROMs</p>
+  </div>
+  <div class="controls">
+    <label class="field">Program
+      <select id="program-select"></select>
+    </label>
+    <label class="field">Microcode
+      <select id="romset-select"></select>
+    </label>
+    <div class="buttons">
+      <button id="btn-reset" title="Reset registers and counters; RAM is kept (Backspace)">Reset</button>
+      <button id="btn-reload" title="Reload the program into RAM and reset">Reload</button>
+      <button id="btn-step" class="primary" title="One clock pulse (Space)">Step clock</button>
+      <button id="btn-instr" title="Run to the end of the instruction (N)">Step instruction</button>
+      <button id="btn-run" class="run" title="Run or pause (R)">Run</button>
+    </div>
+    <label class="field speed">Clock <span id="speed-label">10 Hz</span>
+      <input id="speed" type="range" min="0" max="61" value="10">
+    </label>
+    <button id="btn-theme" class="ghost" title="Light or night theme">Night</button>
+  </div>
+</header>
+
+<div class="statusbar" id="statusbar">
+  <span id="status-step"></span>
+  <span id="status-desc"></span>
+  <span id="status-msg"></span>
+</div>
+
+<main class="layout">
+  <section class="board-col">
+    <div class="board">
+      <div class="bus-band" id="bus-band"></div>
+      <div class="col" id="col-left"></div>
+      <div class="col" id="col-right"></div>
+    </div>
+
+    <section class="panel" id="cw-panel">
+      <div class="panel-head">
+        <h2>Control word</h2>
+        <span class="muted" id="cw-addr"></span>
+      </div>
+      <div class="eeproms" id="eeproms"></div>
+    </section>
+
+    <section class="panel" id="mc-panel">
+      <div class="panel-head">
+        <h2 id="mc-title">Microcode</h2>
+        <div class="head-actions">
+          <span class="muted">Click a cell to toggle a bit in this browser's copy of the ROMs.</span>
+          <button id="btn-export" class="small">Export edits</button>
+          <button id="btn-revert" class="small">Revert edits</button>
+        </div>
+      </div>
+      <div class="mc-wrap"><table class="mc" id="mc-table"></table></div>
+      <div id="export-box" class="export" hidden>
+        <p class="muted">Lines for <code>hardware/roms/control_rom.py</code> (inside <code>build()</code>):</p>
+        <textarea id="export-text" readonly rows="6"></textarea>
+      </div>
+    </section>
+  </section>
+
+  <aside class="side-col">
+    <section class="panel listing-panel">
+      <div class="panel-head">
+        <h2 id="listing-title">Assembly</h2>
+        <div class="head-actions">
+          <button id="btn-edit" class="small">Edit</button>
+          <button id="btn-download" class="small">Download .rmx</button>
+          <label class="small file-btn">Open .rmx<input id="file-open" type="file" accept=".rmx,.txt,.asm"></label>
+        </div>
+      </div>
+      <div class="listing" id="listing" tabindex="0"></div>
+      <div class="editor" id="editor" hidden>
+        <textarea id="editor-text" spellcheck="false"></textarea>
+        <div class="editor-actions">
+          <button id="btn-assemble" class="primary small">Assemble and load</button>
+          <button id="btn-cancel-edit" class="small">Cancel</button>
+        </div>
+      </div>
+      <div class="asm-errors" id="asm-errors"></div>
+      <p class="muted hint">Click a line number to set a breakpoint.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Output</h2>
+        <span class="muted" id="expect-summary"></span>
+      </div>
+      <div class="tape" id="tape"></div>
+      <div class="options">
+        <label><input type="checkbox" id="opt-mismatch" checked> Pause when an output differs from the expected list</label>
+        <label><input type="checkbox" id="opt-warn" checked> Pause on bus conflicts and other warnings</label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Memory</h2>
+        <span class="legend"><i class="k-pc"></i>PC <i class="k-mar"></i>MAR <i class="k-sp"></i>SP <i class="k-wr"></i>written</span>
+      </div>
+      <div class="memory" id="memory"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Warnings</h2><span class="muted" id="warn-count"></span></div>
+      <ul class="warnings" id="warnings"></ul>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Hardware options</h2></div>
+      <label class="field inline">Carry flag stores
+        <select id="carry-select">
+          <option value="pin">the 74LS181 carry-out pin (low on carry)</option>
+          <option value="true">the true carry</option>
+        </select>
+      </label>
+      <p class="muted">Not yet confirmed on the board. None of the bundled programs uses JC or JNC.</p>
+    </section>
+  </aside>
+</main>
+
+<footer class="footer">
+  <p>Everything runs in your browser; nothing is uploaded or sent anywhere.
+  Keys: Space = clock pulse, N = step instruction, R = run/pause, Backspace = reset.
+  ROMs and programs: <a href="https://github.com/KB3WFQ/sap1">github.com/KB3WFQ/sap1</a>. <span id="built"></span></p>
+</footer>
+
+<script src="rmx_core.js"></script>
+<script src="rmx_data.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>
