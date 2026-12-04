@@ -16,6 +16,18 @@ python3 video/render.py TRACE OUT.mp4 --thumb OUT.jpg                # 1280 x 72
 python3 video/render_queue.py NAME ...                 # a list of traces into video/out/, skipping finished ones
 ```
 
+## Shorts and Reels
+
+`render_short.py` is the same video laid out vertically, 1080 x 1920, for YouTube Shorts and Instagram / Facebook Reels: two columns of registers with the bus card between them, the step caption, four lines of the listing and the output tape, with everything that matters kept clear of the apps' overlays (the caption along the bottom, the buttons down the right). `--thumb` makes a 1080 x 1920 cover with the title, machine and result inside the middle 3:4 that profile grids show.
+
+`soundtrack.py` adds sound made from the run itself: a tick on every clock edge (they run together into a buzz as the clock speeds up; above 100 Hz the tick rate keeps rising, but more slowly), a note for each output picked by its value, a sour low note for a wrong output, and a chime or buzz on the result card. It copies the video stream untouched and replaces the audio track.
+
+```
+python3 video/render_short.py TRACE video/out_short/NAME.mp4      # or: render_queue.py --short NAME ...
+python3 video/render_short.py TRACE x.mp4 --thumb NAME.jpg         # cover image
+python3 video/soundtrack.py TRACE video/out_short/NAME.mp4 video/shorts_final/NAME.mp4 --short
+```
+
 Needs Python 3 with Pillow and NumPy, ffmpeg with libx264 (`FFMPEG=` to pick one), Lato and DejaVu Sans Mono (looked up in `video/fonts/` first, then the usual system folders). Display names (Title Case) are in `names.py`.
 
 Cost: about 4 minutes per video on a 2-core / 4-thread i3 (x264 `-preset slow -crf 16`); about 55 MB per video.

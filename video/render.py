@@ -33,7 +33,7 @@ INTRO, OUTRO, TOTAL = 3.0, 6.0, 60.0
 SLOW_RATE, SLOW_SECONDS, RAMP_SECONDS, HOLD_SECONDS = 1.5, 14.0, 8.0, 1.5
 LEVELS = 16              # LED brightness steps
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
-REPO_URL = "github.com/KB3WFQ/sap1"
+LINK = "r3radioresearch.com/sap1"   # shown on screen: the SAP-1 Redux article (alias of /p/sap1-redux/)
 
 
 def hexc(h):
@@ -318,6 +318,8 @@ def place_column(items, x0, x1):
 
 
 class Video:
+    W, H = W, H              # output pixels (render_short.py's subclass is 1080 x 1920)
+
     def __init__(self, tr):
         self.tr = tr
         self.m = tr["machine"]
@@ -410,6 +412,8 @@ class Video:
         self.cur_row = np.array([self.row_of.get(int(x), -1) for x in cur], dtype=np.int64) if self.n < 5000 else \
             np.vectorize(lambda x: self.row_of.get(int(x), -1))(cur)
         self.lh = 23.0
+        # listing columns (design units from the box's left edge): line number (right-aligned), bytes, code
+        self.lcol = dict(num=38, bytes=64, code=152, fs=16, base=17)
         self.list_box = (PANEL[0] + 12, 140, PANEL[1] - 12, 800)
         self.vis = int((self.list_box[3] - self.list_box[1] - 8) // self.lh)
         self.scroll = 0.0
@@ -422,13 +426,14 @@ class Video:
         h = int((len(self.lines) * self.lh + 10) * S)
         im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ctx = Ctx(im, S)
-        fs = 16
+        lc = self.lcol
+        fs, cx0 = lc["fs"], lc["code"]
         for r, (orig, text) in enumerate(self.lines):
-            base = r * self.lh + 17
-            ctx.text(38, base, str(orig + 1), "mono", fs - 2, C["dim"], align="r")
+            base = r * self.lh + lc["base"]
+            ctx.text(lc["num"], base, str(orig + 1), "mono", fs - 2, C["dim"], align="r")
             bs = self.bytes_of.get(orig, [])
             if bs:
-                ctx.text(64, base, " ".join(f"{b:02x}" for b in bs[:3]), "mono", fs - 1, C["accent2"])
+                ctx.text(lc["bytes"], base, " ".join(f"{b:02x}" for b in bs[:3]), "mono", fs - 1, C["accent2"])
             code, _, comment = text.partition("//")
             if not _:
                 code, sep, comment = text.partition(";")
@@ -438,13 +443,13 @@ class Video:
                 comment = "//" + comment
             if code.strip():
                 code = code.rstrip()
-            avail = (x1 - x0) - 152
-            shown = ctx.text(152, base, code, "mono", fs, C["text"], maxw=avail)
+            avail = (x1 - x0) - cx0
+            shown = ctx.text(cx0, base, code, "mono", fs, C["text"], maxw=avail)
             if comment and shown == code:
-                cx = 152 + ctx.length(code + (" " if code else ""), "mono", fs)
-                if avail - (cx - 152) > 40:
+                cx = cx0 + ctx.length(code + (" " if code else ""), "mono", fs)
+                if avail - (cx - cx0) > 40:
                     ctx.text(cx, base, (comment if comment.startswith(("//", ";", "#")) else ";" + comment), "mono", fs,
-                             C["muted"], maxw=avail - (cx - 152))
+                             C["muted"], maxw=avail - (cx - cx0))
         self.list_img = im
 
     # ------------------------------------------------------------------ pacing
@@ -533,14 +538,14 @@ class Video:
     def build_static(self):
         ss = 2
         k = S * ss
-        img = Image.new("RGB", (W * ss, H * ss), C["bg"])
+        img = Image.new("RGB", (self.W * ss, self.H * ss), C["bg"])
         ctx = Ctx(img, k)
         m, p = self.m, self.p
         # header
         ctx.text(32, 50, self.title, "ui-b", 32, C["text"], maxw=1300)
         ctx.text(32, 78, self.sub, "ui", 19, C["muted"], maxw=1300)
         ctx.text(1888, 44, "R3 Radio Research", "ui-b", 22, C["text"], align="r")
-        ctx.text(1888, 72, REPO_URL, "mono", 15, C["muted"], align="r")
+        ctx.text(1888, 72, LINK, "mono", 15, C["muted"], align="r")
         # modules
         self.geo = {}
         for spec, box, split in self.mods:
@@ -622,7 +627,7 @@ class Video:
         ctx.text(px0 + 16, 852, "Output", "ui-sb", 17, C["text"])
         # timeline track
         ctx.rect(24, 1046, 1896, 1054, fill=C["line"], r=4)
-        self.static = img.resize((W, H), Image.LANCZOS)
+        self.static = img.resize((self.W, self.H), Image.LANCZOS)
         self.listing_layers()
         # listing panel without text, for repainting the scrolled area
         self.list_bg = self.static.crop((int(lx0 * S), int(ly0 * S), int(lx1 * S), int(ly1 * S)))
@@ -884,7 +889,15 @@ class Video:
             self.heat *= 0.82
             focus = cur
         # scroll
-        if nrows > self.vis:
+        lead = getattr(self, "scroll_lead", None)
+        if nrows > self.vis and lead is not None:
+            # short listings (render_short.py): keep the focus `lead` rows from the top, settling on whole lines
+            want = max(0.0, min(nrows - self.vis, focus - lead))
+            self.target = getattr(self, "target", float(round(want)))
+            if abs(want - self.target) >= 0.9:
+                self.target = float(round(want))
+            self.scroll += (self.target - self.scroll) * 0.3
+        elif nrows > self.vis:
             top = self.scroll
             if not (top + 2 <= focus <= top + self.vis - 3):
                 target = focus - self.vis / 3
@@ -914,8 +927,9 @@ class Video:
             draw.rectangle([(x_from if x_from is not None else lx0 + 2) * S, y0 * S,
                             (x_to if x_to is not None else lx1 - 2) * S, y1 * S - 1], fill=color)
         # heat bars
+        num, bcol, ccol = self.lcol["num"], self.lcol["bytes"], self.lcol["code"]
         for r in np.nonzero(self.heat > 0.04)[0]:
-            row_rect(int(r), lerp(C["card2"], C["yellow"], 0.25 + 0.55 * float(self.heat[r])), lx0 + 44, lx0 + 50)
+            row_rect(int(r), lerp(C["card2"], C["yellow"], 0.25 + 0.55 * float(self.heat[r])), lx0 + num + 6, lx0 + num + 12)
         if cur >= 0:
             hl = int(self.c["hl"][k])
             orig = self.lineOf[hl] if hl < len(self.lineOf) else -1
@@ -923,16 +937,16 @@ class Video:
                 if self.opStart[a] == hl and self.kindOf[a] == "arg" and self.lineOf[a] != orig:
                     ar = self.row_of.get(self.lineOf[a], -1)
                     if ar >= 0:
-                        row_rect(ar, C["hl2"], lx0 + 52)
-            row_rect(cur, C["hl"], lx0 + 52)
-            row_rect(cur, C["yellow"], lx0 + 52, lx0 + 56)
+                        row_rect(ar, C["hl2"], lx0 + num + 14)
+            row_rect(cur, C["hl"], lx0 + num + 14)
+            row_rect(cur, C["yellow"], lx0 + num + 14, lx0 + num + 18)
         if int(self.c["rd"][k]) and not fast:
             mar = int(self.c["mar"][k])
             if mar < len(self.lineOf) and self.lineOf[mar] >= 0:
                 rr = self.row_of.get(self.lineOf[mar], -1)
                 if rr >= 0:
                     row_rect(rr, C["accent"], lx1 - 8, lx1 - 3)
-                    row_rect(rr, C["read"], lx0 + 60, lx0 + 148)
+                    row_rect(rr, C["read"], lx0 + bcol - 4, lx0 + ccol - 4)
         # text
         top_px = int(round(off * S))
         h = int((ly1 - ly0 - 8) * S)
@@ -941,7 +955,7 @@ class Video:
         # soft edges where lines scroll in and out
         if nrows > self.vis:
             if not hasattr(self, "fades"):
-                fw, fh = int((lx1 - lx0) * S), int(12 * S)
+                fw, fh = int((lx1 - lx0) * S), int(getattr(self, "fade_h", 12) * S)
                 ramp = np.linspace(255, 0, fh, dtype=np.float64)[:, None].repeat(fw, axis=1).astype(np.uint8)
                 col = Image.new("RGB", (fw, fh), C["card2"])
                 self.fades = (col, Image.fromarray(ramp, "L"), Image.fromarray(ramp[::-1].copy(), "L"))
@@ -1011,7 +1025,7 @@ class Video:
 
     # ------------------------------------------------------------------ overlays
     def intro_card(self):
-        im = Image.new("RGB", (W, H), C["bg"])
+        im = Image.new("RGB", (self.W, self.H), C["bg"])
         ctx = Ctx(im, S)
         p, m = self.p, self.m
         ctx.text(960, 440, self.title, "ui-b", 56, C["text"], align="c", maxw=1700)
@@ -1020,7 +1034,7 @@ class Video:
         if p["broken"]:
             ctx.text(960, 660, "This ROM fails this program: watch where it goes wrong", "ui-sb", 26, C["drive"], align="c")
         ctx.text(960, 960, "R3 Radio Research", "ui-b", 28, C["text"], align="c")
-        ctx.text(960, 1000, REPO_URL, "mono", 18, C["muted"], align="c")
+        ctx.text(960, 1000, LINK, "mono", 18, C["muted"], align="c")
         return im
 
     def outro_card(self):
@@ -1049,14 +1063,17 @@ class Video:
             detail = f"Halted after {cyc}." if r["halted"] else f"Stopped after {cyc}."
         return tag, tagc, head, detail, p["why"]
 
+    def thumb(self, frame_rgb, out_path):
+        make_thumb(self, frame_rgb, out_path)
+
     def draw_outro(self, base, a):
         """Darken the frozen final frame and lay the result card over it (a = 0..1)."""
-        dark = Image.new("RGB", (W, H), (14, 16, 20))
+        dark = Image.new("RGB", (self.W, self.H), (14, 16, 20))
         im = Image.blend(base, dark, 0.68 * a)
         if a <= 0:
             return im
         tag, tagc, head, detail, why = self.outro_card()
-        card = Image.new("RGB", (W, H), C["bg"])
+        card = Image.new("RGB", (self.W, self.H), C["bg"])
         ctx = Ctx(card, S)
         x0, x1 = 400, 1520
         dlines = wrap(detail, "ui", 22, x1 - x0 - 80)
@@ -1077,8 +1094,8 @@ class Video:
             ctx.text(x0 + 40, yy, ln, "ui", 22, C["text"])
             yy += 34
         ctx.text(x0 + 40, y0 + h - 70, "Emulated clock by clock from the machine's control ROM contents", "ui", 19, C["muted"])
-        ctx.text(x0 + 40, y0 + h - 38, REPO_URL, "mono", 19, C["accent"])
-        mask = Image.new("L", (W, H), 0)
+        ctx.text(x0 + 40, y0 + h - 38, LINK, "mono", 19, C["accent"])
+        mask = Image.new("L", (self.W, self.H), 0)
         ImageDraw.Draw(mask).rounded_rectangle([x0 * S, y0 * S, x1 * S, (y0 + h) * S], radius=16 * S, fill=int(255 * a))
         im.paste(card, (0, 0), mask)
         return im
@@ -1141,7 +1158,7 @@ def hz_text(r):
 
 
 # ---------------------------------------------------------------------------------------------- main
-def main():
+def main(cls=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("trace")
     ap.add_argument("out")
@@ -1159,7 +1176,7 @@ def main():
         a.no_video = True
 
     t_start = time.time()
-    v = Video(load_trace(a.trace))
+    v = (cls or Video)(load_trace(a.trace))
     v.build_static()
     intro = v.intro_card()
     total_frames = int(round(TOTAL * FPS))
@@ -1179,7 +1196,7 @@ def main():
     proc = None
     if not a.no_video:
         cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-               "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+               "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{v.W}x{v.H}", "-r", str(FPS), "-i", "-",
                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
                "-map", "0:v", "-map", "1:a", "-shortest",
                # setparams tags the frames themselves: newer ffmpeg copies colour tags from the frames to the
@@ -1241,9 +1258,9 @@ def main():
             last_bytes = img.tobytes()
         if f in stills:
             if a.thumb:
-                make_thumb(v, Image.frombytes("RGB", (W, H), last_bytes), a.thumb)
+                v.thumb(Image.frombytes("RGB", (v.W, v.H), last_bytes), a.thumb)
             else:
-                Image.frombytes("RGB", (W, H), last_bytes).save(out.with_name(f"{out.stem}_f{f:04d}.png"))
+                Image.frombytes("RGB", (v.W, v.H), last_bytes).save(out.with_name(f"{out.stem}_f{f:04d}.png"))
         if proc:
             proc.stdin.write(last_bytes)
     if proc:

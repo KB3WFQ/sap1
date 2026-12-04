@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""Vertical 1080 x 1920 version of render.py, for YouTube Shorts and Instagram / Facebook Reels.
+
+Same trace, pacing, LED persistence and result card as the 16:9 videos, laid out for a phone: two columns of
+registers with the bus card between them (bus LEDs in a row, their wires running down the card), a caption of
+the current step, four lines of the listing and the output tape. What matters stays clear of the apps' overlays:
+the caption and channel name along the bottom and the like / comment buttons down the right edge.
+
+Usage: render_short.py TRACE.json OUT.mp4 [--frames N] [--start F] [--stills a,b] [--crf 16] [--preset slow]
+       [--threads N] [--no-video] [--thumb COVER.jpg]
+"""
+import math
+import re
+
+import numpy as np  # noqa: F401  (render's helpers return numpy arrays)
+from PIL import Image, ImageDraw
+
+import render
+from render import (C, DRV, LAT, LEVELS, LINK, S, Ctx, digit_img, format_display, hz_text, lerp, put_led,
+                    put_text, wrap)
+
+# design units: 540 x 960 (S = 2 pixels per unit)
+UW, UH = 540, 960
+X0, X1 = 16, 468                       # content; the right 72 units stay clear of the apps' buttons
+COLW, BUSW, GAP = 170, 96, 8
+LEFT = (X0, X0 + COLW)
+BUS = (LEFT[1] + GAP, LEFT[1] + GAP + BUSW)
+RIGHT = (BUS[1] + GAP, X1)
+BOARD = (118, 494)
+CAP = (502, 578)
+LIST = (586, 694)
+OUTP = (702, 760)
+TL = 786                               # timeline; below this the apps' own caption covers the frame
+MOD_H, LED_Y = 56, 36                  # module height; LED row from a module's top
+
+
+def title_lines(title, fname, size, maxw):
+    """Wrap a title; when it doesn't fit on one line, a part in parentheses, like (3n + 1), gets its own line."""
+    if render.font(fname, int(size * S)).getlength(title) <= maxw * S:
+        return [title]
+    out = []
+    for seg in re.split(r"\s*(\([^)]*\))\s*", title):
+        if seg:
+            out += wrap(seg, fname, size, maxw)
+    return out
+
+
+def short_spec(m):
+    ab = m["addrBits"]
+    left = [dict(id="clock", title="Clock", kind="clockt"),
+            dict(id="pc", title="Program counter", colors=["green"] * ab, val="pc", drv="PC", lat=[], kind="pc")]
+    if m["hasSP"]:
+        left.append(dict(id="sp", title="Stack pointer", colors=["purple"] * 8, val="sp", drv="SP", lat=["SP"]))
+    left += [dict(id="mar", title="Memory address", colors=["yellow"] * ab, val="mar", lat=["MAR"]),
+             dict(id="ram", title="RAM", colors=["red"] * 8, val="ram", drv="RAM", lat=["RAM"]),
+             dict(id="ir", title="Instruction", colors=["blue"] * 4 + ["yellow"] * 4, val="ir", drv="IR", lat=["IR"])]
+    right = [dict(id="a", title="A register", colors=["red"] * 8, val="a", drv="A", lat=["A"]),
+             dict(id="alu", title="ALU", colors=["red"] * 8, val="alu", drv="ALU", drv2="LOGIC", lat=[], kind="alu"),
+             dict(id="b", title="B register", colors=["red"] * 8, val="b", drv="B", lat=["B"]),
+             dict(id="flags", title="Flags", kind="flags", lat=["FLAGS"]),
+             dict(id="out", title="Output", kind="out", lat=["OUT"], h=92)]
+    return left, right
+
+
+def place(items, x0, x1):
+    y0, y1 = BOARD
+    hs = [it.get("h", MOD_H) for it in items]
+    gap = min(28.0, (y1 - y0 - sum(hs)) / max(1, len(items) - 1))
+    y = y0 + (y1 - y0 - sum(hs) - gap * (len(items) - 1)) / 2
+    out = []
+    for it, h in zip(items, hs):
+        out.append((it, (x0, y, x1, y + h), False))
+        y += h + gap
+    return out
+
+
+class Short(render.Video):
+    W, H = UW * S, UH * S
+
+    def __init__(self, tr):
+        super().__init__(tr)
+        left, right = short_spec(self.m)
+        lmods, rmods = place(left, *LEFT), place(right, *RIGHT)
+        self.mods = lmods + rmods
+        self.side = {**{s["id"]: "L" for s, _, _ in lmods}, **{s["id"]: "R" for s, _, _ in rmods}}
+        self.lh = 16.5
+        self.lcol = dict(num=22, bytes=48, code=118, fs=12, base=12.5)
+        self.list_box = (X0 + 8, LIST[0] + 26, X1 - 8, LIST[1] - 8)
+        self.vis = int((self.list_box[3] - self.list_box[1] - 8) // self.lh)
+        self.fade_h = 6
+        self.scroll_lead = 1           # the running line sits second from the top
+
+    # ------------------------------------------------------------------ static layer
+    def led_geom(self, spec, box):
+        x0, y0, x1, y1 = box
+        kind = spec.get("kind")
+        extra_at, extra = None, 0
+        if kind == "clockt":
+            cols = ["blue", "red"] + ["green"] * self.tn
+            extra_at, extra = 2, 8
+        elif kind == "flags":
+            if not self.m["hasFlags"]:
+                return []
+            cols = ["green"] * 3
+        elif kind == "out":
+            return []
+        else:
+            cols = list(spec["colors"])
+            if kind == "pc":
+                cols.append("blue")
+                extra_at, extra = len(cols) - 1, 6
+        n = len(cols)
+        d = 14.0
+        sp = min(19.0, ((x1 - x0) - 20 - d - extra) / max(1, n - 1))
+        d = min(d, sp - 3)
+        geo, x = [], x0 + 10 + d / 2
+        for i, col in enumerate(cols):
+            if i == extra_at:
+                x += extra
+            geo.append((x, y0 + LED_Y, col, d))
+            x += sp
+        return geo
+
+    def build_static(self):
+        ss = 2
+        img = Image.new("RGB", (self.W * ss, self.H * ss), C["bg"])
+        ctx = Ctx(img, S * ss)
+        m = self.m
+        size = 26
+        while ctx.length(self.title, "ui-b", size) > X1 - X0 and size > 16:
+            size -= 1
+        ctx.text(X0, 74, self.title, "ui-b", size, C["text"], maxw=X1 - X0)
+        ctx.text(X0, 98, self.sub, "ui", 14, C["muted"], maxw=X1 - X0)
+        # modules
+        self.geo = {}
+        for spec, box, _ in self.mods:
+            x0, y0, x1, y1 = box
+            ctx.rect(x0, y0, x1, y1, fill=C["card"], outline=C["line"], width=1.5, r=8)
+            ctx.text(x0 + 10, y0 + 17, spec["title"], "ui-sb", 12, C["text"])
+            geo = self.led_geom(spec, box)
+            self.geo[spec["id"]] = geo
+            for cx, cy, color, d in geo:
+                ctx.circle(cx, cy, d / 2, fill=C["ledoff"], outline=(22, 25, 31), width=0.08 * d)
+            if spec.get("kind") == "flags" and not m["hasFlags"]:
+                ctx.text(x0 + 10, y0 + 40, "none: JC tests A bit 7", "ui", 11, C["muted"])
+            if spec.get("kind") == "out":
+                dw, gap = 28, 6
+                dh = dw * 50 / 30
+                tw = 4 * dw + 3 * gap + 16
+                bx = (x0 + x1) / 2 - tw / 2
+                ctx.rect(bx, y0 + 25, bx + tw, y0 + 25 + dh + 12, fill=C["disp"], outline=C["line"], width=1, r=6)
+                self.disp = (bx + 8, y0 + 31, dw, gap)
+        # bus card: LEDs in a row at the top, a wire per bit running down
+        bx0, bx1 = BUS
+        by0, by1 = BOARD
+        ctx.rect(bx0, by0, bx1, by1, fill=C["card"], outline=C["line"], width=1.5, r=8)
+        ctx.text((bx0 + bx1) / 2, by0 + 17, "Bus", "ui-sb", 12, C["text"], align="c")
+        self.bus_x = [(bx0 + bx1) / 2 + (i - 3.5) * 10.5 for i in range(8)]
+        self.bus_led_y = by0 + 66
+        for cx in self.bus_x:
+            ctx.circle(cx, self.bus_led_y, 4.5, fill=C["ledoff"], outline=(22, 25, 31), width=0.8)
+            ctx.rect(cx - 1.25, by0 + 76, cx + 1.25, by1 - 8, fill=C["ledoff"])
+        # stubs from each module to the bus card
+        self.stubs = {}
+        for spec, box, _ in self.mods:
+            if spec.get("kind") in ("clockt", "flags"):
+                continue
+            x0, y0, x1, y1 = box
+            cy = y0 + LED_Y
+            st = (x1, cy - 2, bx0 + 1, cy + 2) if self.side[spec["id"]] == "L" else (bx1 - 1, cy - 2, x0, cy + 2)
+            self.stubs[spec["id"]] = st
+            ctx.rect(*st, fill=C["line"])
+        # caption, listing and output cards
+        ctx.rect(X0, CAP[0], X1, CAP[1], fill=C["card"], outline=C["line"], width=1.5, r=8)
+        ctx.rect(X0, LIST[0], X1, LIST[1], fill=C["card"], outline=C["line"], width=1.5, r=8)
+        ctx.text(X0 + 10, LIST[0] + 17, "Program", "ui-sb", 12, C["text"])
+        ctx.text(X0 + 10 + ctx.length("Program  ", "ui-sb", 12), LIST[0] + 17, self.p["file"], "mono", 11, C["muted"])
+        lx0, ly0, lx1, ly1 = self.list_box
+        ctx.rect(lx0, ly0, lx1, ly1, fill=C["card2"], r=5)
+        ctx.rect(X0, OUTP[0], X1, OUTP[1], fill=C["card"], outline=C["line"], width=1.5, r=8)
+        ctx.text(X0 + 10, OUTP[0] + 17, "Output", "ui-sb", 12, C["text"])
+        # timeline track and credit (the apps' caption may cover these; nothing here is needed to follow along)
+        ctx.rect(X0, TL, X1, TL + 4, fill=C["line"], r=2)
+        ctx.text(X0, TL + 46, f"R3 Radio Research · {LINK}", "ui", 11, C["muted"])
+        self.static = img.resize((self.W, self.H), Image.LANCZOS)
+        self.listing_layers()
+        self.list_bg = self.static.crop((int(lx0 * S), int(ly0 * S), int(lx1 * S), int(ly1 * S)))
+
+    # ------------------------------------------------------------------ one frame
+    def frame(self, canvas, t_content, p0, p1, intro_a, outro_a):
+        c = self.c
+        k = min(int(math.floor(p1)), self.n - 1)
+        finished = p1 >= self.M - 1e-9
+        rate = self.rate(t_content) if 0 < t_content < self.content - render.HOLD_SECONDS and not finished else 0.0
+        fast = rate > 6
+        vec = self.avg(p0, p1)
+        halted = bool(c["halted"][k])
+        stopped = finished and not halted
+        draw = ImageDraw.Draw(canvas)
+        drv = self.g(vec, "drv")[::-1]
+        lat = self.g(vec, "lat")[::-1]
+
+        def dfrac(name):
+            return drv[int(math.log2(DRV[name]))]
+
+        def lfrac(name):
+            return lat[int(math.log2(LAT[name]))]
+
+        # module borders and stubs: orange while driving the bus, green while latching from it
+        for spec, box, _ in self.mods:
+            sid = spec["id"]
+            fd = 0.0
+            if spec.get("drv"):
+                fd = dfrac(spec["drv"])
+                if spec.get("drv2"):
+                    fd = max(fd, dfrac(spec["drv2"]))
+            fl = max([lfrac(x) for x in spec.get("lat", [])] + [0.0])
+            if sid == "pc":
+                fl = max(fl, lfrac("PCLOAD"))
+            if halted or stopped:
+                fd = fl = 0.0
+            f = max(fd, fl)
+            if f > 0.02:
+                col = lerp(C["line"], C["drive"] if fd >= fl else C["latch"], min(1.0, f * 1.6))
+                x0, y0, x1, y1 = box
+                draw.rounded_rectangle([x0 * S, y0 * S, x1 * S - 1, y1 * S - 1], radius=8 * S, outline=col, width=3)
+                if sid in self.stubs:
+                    st = self.stubs[sid]
+                    draw.rectangle([st[0] * S, (st[1] - 0.5) * S, st[2] * S, (st[3] + 0.5) * S], fill=col)
+        # module LEDs
+        for spec, box, _ in self.mods:
+            geo = self.geo[spec["id"]]
+            if not geo:
+                continue
+            kind = spec.get("kind")
+            if kind == "clockt":
+                clk = 0.0 if (halted or stopped or finished) else self.clock_frac(p0, p1)
+                fr = [clk, 1.0 if halted else 0.0] + list(self.g(vec, "t"))
+            elif kind == "flags":
+                fr = list(self.g(vec, "flags"))
+            else:
+                fr = list(self.g(vec, spec["val"]))
+                if kind == "pc":
+                    fr.append(self.g(vec, "jump")[0])
+            for (cx, cy, color, d), f in zip(geo, fr):
+                if f > 0.5 / LEVELS:
+                    put_led(canvas, cx, cy, color, d, f)
+        # bus LEDs and wires
+        bus = self.g(vec, "bus")
+        by0, by1 = BOARD
+        for i, cx in enumerate(self.bus_x):
+            f = bus[i]
+            if f > 0.5 / LEVELS:
+                put_led(canvas, cx, self.bus_led_y, "red", 9, f)
+                draw.rectangle([(cx - 3.5) * S, (by0 + 76) * S, (cx + 3.5) * S, (by1 - 8) * S],
+                               fill=lerp(C["card"], C["red"], 0.28 * f))
+                draw.rectangle([(cx - 1.25) * S, (by0 + 76) * S, (cx + 1.25) * S, (by1 - 8) * S],
+                               fill=lerp(C["ledoff"], C["red"], f))
+        # module texts
+        hexv = lambda v: f"0x{v:02X}"  # noqa: E731
+        for spec, box, _ in self.mods:
+            sid = spec["id"]
+            x0, y0, x1, y1 = box
+            kind = spec.get("kind")
+            vx, ty = x1 - 10, y0 + 17
+            after_title = x0 + 10 + render.font("ui-sb", int(12 * S)).getlength(spec["title"]) / S + 6
+            if kind == "clockt":
+                val = "halted" if halted else "stopped" if stopped else "ready" if t_content <= 0 else hz_text(rate)
+                put_text(canvas, after_title, ty, val, "mono", 11, C["muted"])
+                put_text(canvas, vx, ty, f"T{int(c['t'][k])}", "mono-b", 12, C["text"], align="r")
+            elif kind == "flags":
+                if self.m["hasFlags"]:
+                    fl = int(c["fl"][k])
+                    put_text(canvas, vx, ty, f"S{fl >> 2 & 1} C{fl >> 1 & 1} Z{fl & 1}", "mono", 11, C["muted"], align="r")
+            elif kind == "out":
+                v = int(c["out"][k])
+                put_text(canvas, vx, ty, f"{hexv(v)} {v}", "mono", 12, C["muted"], align="r")
+                dx, dy, dw, gap = self.disp
+                txt = format_display(v, self.p["display"]) if int(c["nout"][k]) or v else "   0"
+                for i, ch in enumerate(txt):
+                    canvas.paste(digit_img(ch, dw / 30), (int(round((dx + i * (dw + gap)) * S)), int(round(dy * S))))
+            else:
+                v = int(c[spec["val"]][k])
+                if sid == "ir":
+                    txt = "fetching…" if int(c["t"][k]) < 2 and not halted else self.tr["opNames"][v]
+                elif sid in ("pc", "mar", "sp"):
+                    txt = hexv(v)
+                else:
+                    txt = f"{hexv(v)} {v}"
+                put_text(canvas, vx, ty, txt, "mono", 12, C["muted"], align="r", maxw=vx - after_title)
+                if sid == "alu":
+                    put_text(canvas, after_title, ty, self.strings[int(c["aluname"][k])], "mono", 11, C["accent2"],
+                             maxw=vx - after_title - 56)
+        # bus texts
+        bx0, bx1 = BUS
+        bc = (bx0 + bx1) / 2
+        bv = int(c["bus"][k])
+        drivers = [n for n, b in DRV.items() if int(c["drv"][k]) & b]
+        if fast:
+            put_text(canvas, bc, by0 + 36, "running", "mono-b", 12, C["text"], align="c")
+        else:
+            put_text(canvas, bc, by0 + 36, f"{hexv(bv)} {bv}", "mono-b", 12, C["text"], align="c")
+            dtxt = "" if halted or stopped else "CONFLICT" if len(drivers) > 1 else \
+                f"from {drivers[0]}" if drivers else "not driven"
+            if dtxt:
+                put_text(canvas, bc, by0 + 51, dtxt, "ui", 10.5, C["bp"] if len(drivers) > 1 else C["muted"], align="c")
+        self.caption(canvas, k, fast, rate, halted, stopped, finished)
+        self.draw_listing(canvas, k, p0, p1, fast)
+        self.draw_outputs(canvas, k)
+        # timeline
+        frac = k / max(1, self.n - 1)
+        draw.rounded_rectangle([X0 * S, TL * S, (X0 + (X1 - X0) * frac) * S + 1, (TL + 4) * S - 1], radius=2 * S,
+                               fill=C["accent"])
+        left = "Halted" if halted else "Stopped" if stopped else "Ready" if t_content <= 0 else \
+            f"Clock {hz_text(rate)}" + (" (fast forward)" if fast else "")
+        put_text(canvas, X0, TL + 22, left, "ui-sb", 12, C["text"])
+        put_text(canvas, X1, TL + 22, f"cycle {int(c['cycle'][k]):,} of {int(c['cycle'][-1]):,}", "mono", 11,
+                 C["muted"], align="r")
+
+    def caption(self, canvas, k, fast, rate, halted, stopped, finished):
+        c = self.c
+        t = int(c["t"][k])
+        op = self.tr["opNames"][int(c["op"][k])]
+        l3 = ""
+        if halted:
+            l1, l2 = "Halted", "HLT stopped the clock"
+        elif stopped:
+            l1, l2 = "Stopped", self.stop_text()
+        elif fast:
+            l1 = f"Running at {hz_text(rate)}"
+            per = rate / render.FPS
+            l2 = f"about {per:,.0f} clock cycles per video frame" if per >= 1.5 else "faster than the eye can follow"
+            l3 = "Each LED glows for the share of the frame it was lit"
+        else:
+            l1 = f"T{t} · " + ("Fetch" if t < 2 else f"Execute {op}")
+            l2 = self.strings[int(c["cap"][k])]
+            word = int(c["cw"][k])
+            on = [n for i, n in enumerate(self.m["signals"]) if n and (word >> i) & 1]
+            l3 = "Control lines on: " + (" ".join(on) if on else "none")
+        x0, y0, mw = X0 + 12, CAP[0], X1 - X0 - 24
+        put_text(canvas, x0, y0 + 26, l1, "ui-b", 18, C["text"], maxw=mw)
+        put_text(canvas, x0, y0 + 48, l2, "mono", 12.5, C["accent"], maxw=mw)
+        if l3:
+            put_text(canvas, x0, y0 + 67, l3, "ui", 11.5, C["muted"], maxw=mw)
+
+    def draw_outputs(self, canvas, k):
+        x0, y0, x1 = X0, OUTP[0], X1
+        exp = self.p["expect"] or []
+        n = int(self.c["nout"][k])
+        got = [v for _, v in self.tr["outputs"][:n]]
+        mode = self.p["display"]
+        total = max(len(exp), len(got))
+        if not exp and not got:
+            put_text(canvas, x0 + 10, y0 + 40, "This program shows its work on the bus LEDs; it has no output.", "ui",
+                     11.5, C["muted"], maxw=x1 - x0 - 20)
+            return
+        first_bad = next((i for i, v in enumerate(got) if i >= len(exp) or exp[i] != v), -1)
+        if not exp:
+            summ, col = f"{len(got)} outputs", C["muted"]
+        elif first_bad >= 0:
+            e = exp[first_bad] if first_bad < len(exp) else None
+            summ = f"#{first_bad + 1} is {got[first_bad]}" + (f", expected {e}" if e is not None else ", expected no more")
+            col = C["bad"]
+        elif len(got) >= len(exp):
+            summ = f"all {len(exp)} expected outputs match" if len(exp) > 1 else "matches the expected output"
+            col = C["ok"]
+        else:
+            summ, col = f"{len(got)} of {len(exp)} expected, all matching", C["muted"]
+        put_text(canvas, x1 - 10, y0 + 17, summ, "ui-sb", 11, col, align="r")
+        cw_, ch_, gap = 32, 22, 4
+        per_row = int((x1 - x0 - 20 + gap) // (cw_ + gap))
+        start = 0 if total <= per_row else (max(len(got), 1) - 1) // per_row * per_row
+        draw = ImageDraw.Draw(canvas)
+        for i in range(start, min(total, start + per_row)):
+            x = x0 + 10 + (i - start) * (cw_ + gap)
+            y = y0 + 25
+            box = [x * S, y * S, (x + cw_) * S - 1, (y + ch_) * S - 1]
+            if i < len(got):
+                v = got[i]
+                if exp and not (i < len(exp) and exp[i] == v):
+                    draw.rounded_rectangle(box, radius=5 * S, fill=C["bad"])
+                else:
+                    draw.rounded_rectangle(box, radius=5 * S, fill=C["card2"], outline=C["ok"] if exp else C["line"],
+                                           width=3)
+                put_text(canvas, x + cw_ / 2, y + 15.5, format_display(v, mode).strip(), "mono-b", 11, C["text"], align="c")
+            else:
+                draw.rounded_rectangle(box, radius=5 * S, outline=C["line"], width=2)
+                put_text(canvas, x + cw_ / 2, y + 15.5, format_display(exp[i], mode).strip(), "mono", 11, C["dim"],
+                         align="c")
+
+    # ------------------------------------------------------------------ cards
+    def intro_card(self):
+        im = Image.new("RGB", (self.W, self.H), C["bg"])
+        ctx = Ctx(im, S)
+        y = 330
+        for ln in title_lines(self.title, "ui-b", 32, X1 - X0):
+            ctx.text(UW / 2, y, ln, "ui-b", 32, C["text"], align="c")
+            y += 40
+        y += 4
+        for ln in wrap(self.sub, "ui", 17, X1 - X0):
+            ctx.text(UW / 2, y, ln, "ui", 17, C["muted"], align="c")
+            y += 24
+        y += 22
+        for ln in wrap("Every clock cycle emulated from this machine's own control ROM contents", "ui", 14, 400):
+            ctx.text(UW / 2, y, ln, "ui", 14, C["muted"], align="c")
+            y += 20
+        if self.p["broken"]:
+            y += 22
+            for ln in wrap("This ROM fails this program: watch where it goes wrong", "ui-sb", 15, 400):
+                ctx.text(UW / 2, y, ln, "ui-sb", 15, C["drive"], align="c")
+                y += 21
+        ctx.text(UW / 2, 680, "R3 Radio Research", "ui-b", 17, C["text"], align="c")
+        ctx.text(UW / 2, 702, LINK, "mono", 11, C["muted"], align="c")
+        return im
+
+    def draw_outro(self, base, a):
+        dark = Image.new("RGB", (self.W, self.H), (14, 16, 20))
+        im = Image.blend(base, dark, 0.68 * a)
+        if a <= 0:
+            return im
+        tag, tagc, head, detail, why = self.outro_card()
+        x0, x1 = X0 + 4, X1 - 4
+        tw = x1 - x0 - 40
+        # (baseline from the card's top, text, font, size, colour)
+        rows, y = [], 84
+        for ln in wrap(head, "ui-b", 20, tw):
+            rows.append((y, ln, "ui-b", 20, C["text"]))
+            y += 26
+        y += 2
+        for ln in wrap(detail, "ui", 14, tw):
+            rows.append((y, ln, "ui", 14, C["muted"]))
+            y += 20
+        if why:
+            y += 8
+            for ln in wrap(why, "ui", 14, tw):
+                rows.append((y, ln, "ui", 14, C["text"]))
+                y += 20
+        y += 10
+        for ln in wrap("Emulated clock by clock from the machine's control ROM contents", "ui", 12, tw):
+            rows.append((y, ln, "ui", 12, C["muted"]))
+            y += 17
+        y += 5
+        rows.append((y, LINK, "mono", 12, C["accent"]))
+        h = y + 18
+        y0 = 400 - h / 2
+        card = Image.new("RGB", (self.W, self.H), C["bg"])
+        ctx = Ctx(card, S)
+        ctx.rect(x0, y0, x1, y0 + h, fill=C["card"], outline=tagc, width=2, r=12)
+        pw = ctx.length(tag, "ui-b", 16) + 24
+        ctx.rect(x0 + 20, y0 + 20, x0 + 20 + pw, y0 + 50, fill=tagc, r=15)
+        ctx.text(x0 + 20 + pw / 2, y0 + 41, tag, "ui-b", 16, C["bg"], align="c")
+        for yy, ln, fname, size, col in rows:
+            ctx.text(x0 + 20, y0 + yy, ln, fname, size, col)
+        mask = Image.new("L", (self.W, self.H), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([x0 * S, y0 * S, x1 * S, (y0 + h) * S], radius=12 * S, fill=int(255 * a))
+        im.paste(card, (0, 0), mask)
+        return im
+
+    def thumb(self, frame_rgb, out_path):
+        """1080 x 1920 cover for Shorts and Reels: the running board, dimmed, with the program, machine and result in
+        large type inside the middle 3:4 (the part a profile grid shows)."""
+        im = Image.blend(frame_rgb, Image.new("RGB", frame_rgb.size, C["bg"]), 0.45)
+        tag, tagc, *_ = self.outro_card()
+        tl = title_lines(self.title, "ui-b", 40, 460)
+        sl = wrap(self.sub, "ui-sb", 20, 460)
+        h = 40 + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 30
+        y0 = 480 - h / 2
+        band = Image.new("RGB", im.size, C["bg"])
+        mask = Image.new("L", im.size, 0)
+        ImageDraw.Draw(mask).rectangle([0, int(y0 * S), im.width, int((y0 + h) * S)], fill=235)
+        im.paste(band, (0, 0), mask)
+        ctx = Ctx(im, S)
+        ctx.rect(0, y0, UW, y0 + 3, fill=C["accent"])
+        ctx.rect(0, y0 + h - 3, UW, y0 + h, fill=C["accent"])
+        y = y0 + 40 + 34
+        for ln in tl:
+            ctx.text(UW / 2, y, ln, "ui-b", 40, C["text"], align="c")
+            y += 48
+        y += 10 - 48 + 34
+        for ln in sl:
+            ctx.text(UW / 2, y, ln, "ui-sb", 20, C["accent"], align="c")
+            y += 28
+        if tag != "DONE":
+            pw = ctx.length(tag, "ui-b", 22) + 34
+            ctx.rect(UW / 2 - pw / 2, y + 4, UW / 2 + pw / 2, y + 44, fill=tagc, r=20)
+            ctx.text(UW / 2, y + 32, tag, "ui-b", 22, C["bg"], align="c")
+        im.save(out_path, quality=92)
+
+
+if __name__ == "__main__":
+    render.main(cls=Short)
