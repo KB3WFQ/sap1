@@ -146,8 +146,15 @@ def main():
     l8_gen = generator_words(LOGISIM / "sap1" / "roms" / "instruction_rom.py")
     l8_gen += [0] * (2048 - len(l8_gen))
     gen_diff = [i for i in range(2048) if l8_gen[i] != l8_instr[3][i]]
-    print(f"  sap1 instruction_rom.py vs the ROM in sap1.circ: {len(gen_diff)} word(s) differ: "
-          + ", ".join(f"instr {i >> 3:#04x} T{i & 7} gen {l8_gen[i]:06X} circ {l8_instr[3][i]:06X}" for i in gen_diff))
+    print(f"  sap1 instruction_rom.py vs the ROM in sap1.circ: {len(gen_diff)} word(s) differ"
+          + (": " if gen_diff else "") +
+          ", ".join(f"instr {i >> 3:#04x} T{i & 7} gen {l8_gen[i]:06X} circ {l8_instr[3][i]:06X}" for i in gen_diff))
+    # the instruction ROM as saved before the 2026-12-04 STA fix, kept like the 2018 hardware ROMs
+    l8_prefix = rom_file_words(HERE / "roms_as_built" / "logisim8_instruction_rom_before_sta_fix.rom")
+    l8_prefix += [0] * (2048 - len(l8_prefix))
+    pre_diff = [i for i in range(2048) if l8_prefix[i] != l8_gen[i]]
+    print(f"  pre-fix ROM vs instruction_rom.py: {len(pre_diff)} word(s) differ: "
+          + ", ".join(f"instr {i >> 3:#04x} T{i & 7} {l8_prefix[i]:06X} (generator {l8_gen[i]:06X})" for i in pre_diff))
     eater = circ_roms(LOGISIM / "sap1_ben_eater" / "sap1_ben_eater.circ")
     eater_instr = [r for r in eater if r[2] == 24][0]
     compare("Ben Eater instruction ROM", eater_instr[3], LOGISIM / "sap1_ben_eater" / "roms" / "instruction_rom.rom")
@@ -165,13 +172,13 @@ def main():
          "notes": "The ROMs on GitHub as built in 2018. CALL and RET are broken; NOT, CMP_NLD, B_OUT and OUTI misbehave.",
          "words": words_b64(hw_words(HERE / "roms_as_built")), "aux": b64((HERE / "roms_as_built" / "bitshift_rom.bin").read_bytes())},
         {"id": "logisim8gen", "family": "logisim8", "isa": "logisim8",
-         "name": "Logisim 8-bit design, ROM from generator",
-         "notes": "The Logisim model the hardware grew from: 8-bit opcodes, adder + logic ROMs, S/C/Z flags, no stack pointer. Instruction ROM rebuilt from logisim/sap1/roms/instruction_rom.py; logic ROMs from sap1.circ.",
-         "words": words_b64(l8_gen), "aux": b64(l8_logic[0][3])},
-        {"id": "logisim8", "family": "logisim8", "isa": "logisim8",
-         "name": "Logisim 8-bit design, ROM as saved (STA bug)",
-         "notes": "The same circuit with the instruction ROM exactly as saved in sap1.circ (and instruction_rom.rom). One word differs from instruction_rom.py: STA's T5 is RO+AI+CE instead of RI+AO+CE, so STA loads A from RAM instead of storing it.",
+         "name": "Logisim 8-bit design",
+         "notes": "The Logisim model the hardware grew from: 8-bit opcodes, adder + logic ROMs, S/C/Z flags, no stack pointer. ROMs read from logisim/sap1/sap1.circ; the instruction ROM matches instruction_rom.py word for word (STA fixed on 2026-12-04).",
          "words": words_b64(l8_instr[3]), "aux": b64(l8_logic[0][3])},
+        {"id": "logisim8", "family": "logisim8", "isa": "logisim8",
+         "name": "Logisim 8-bit design, ROM before the STA fix",
+         "notes": "The same circuit with the instruction ROM as saved in sap1.circ before 2026-12-04 (emulator/roms_as_built/). STA's T5 was RO+AI+CE instead of RI+AO+CE, so STA loaded A from RAM instead of storing it.",
+         "words": words_b64(l8_prefix), "aux": b64(l8_logic[0][3])},
         {"id": "eater", "family": "eater", "isa": "eater",
          "name": "Logisim Ben Eater design + JLZ (16-byte RAM)",
          "notes": "Ben Eater's SAP-1: 4-bit opcodes, 16 bytes of RAM, no flags register; JC jumps when A bit 7 is set. sap1_16_byte_ram.circ is the same circuit. Its ROM is read from sap1_ben_eater.circ.",

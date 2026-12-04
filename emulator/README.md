@@ -19,15 +19,15 @@ Clock-level models of every machine in this repo, each driven by its own control
 |---|---|---|
 | Hardware, H0.2 | `hardware/roms/control_rom.py` | The breadboard computer with the fixed microcode. |
 | Hardware, H0.1 | `emulator/roms_as_built/` | The same board with the 2018 ROMs. |
-| Logisim 8-bit, ROM from generator | `logisim/sap1/` (`instruction_rom.py`, logic ROMs from `sap1.circ`) | The Logisim design the hardware grew from. |
-| Logisim 8-bit, ROM as saved | `logisim/sap1/sap1.circ` | The same circuit with the ROM exactly as saved. |
+| Logisim 8-bit | `logisim/sap1/sap1.circ` (checked against `instruction_rom.py`) | The Logisim design the hardware grew from. |
+| Logisim 8-bit, ROM before the STA fix | `emulator/roms_as_built/logisim8_instruction_rom_before_sta_fix.rom` | The same circuit with the instruction ROM as saved before 2026-12-04. |
 | Logisim Ben Eater + JLZ | `logisim/sap1_ben_eater/sap1_ben_eater.circ` | Ben Eater's SAP-1. `sap1_16_byte_ram.circ` and its folder are byte-identical. |
 
 What the circuits showed (traced with the tools above):
 
 - **Ben Eater + JLZ:** 16 bytes of RAM, 4-bit PC and MAR, 4-bit opcodes (ROM address = opcode nibble × T-state), adder + SU inverter, no flags register. The control line called JC selects A bit 7 as the jump condition: the README's "JLZ added". The T-state decoder clears the counter at T5, so instructions are 5 steps.
 - **Logisim 8-bit:** 24-bit control word, adder + SU, and two logic ROMs addressed by the op (L2..L0) plus a nibble of A and of B: AND/OR/XOR per nibble, and NOT/SHL/SHR/SAR on the whole of A. The S/C/Z register latches on the falling edge from the A register (S = A bit 7, Z = A is 0). An 8-way mux on the op picks the carry: the adder's carry, A bit 7 for SHL, A bit 0 for SHR/SAR. AND/OR/XOR/NOT leave that input unconnected. TR clears the T counter at once.
-- **The saved `sap1.circ` ROM differs from `instruction_rom.py` in one word:** STA's T5 is `RO + AI + CE` instead of `RI + AO + CE`, so in the saved circuit STA reads RAM into A instead of writing it. The `.rom` file has the same word. Every other ROM in both circuits matches its generator and its `.rom` file.
+- **The saved `sap1.circ` ROM differed from `instruction_rom.py` in one word (fixed 2026-12-04):** STA's T5 was `RO + AI + CE` (`120800`) instead of `RI + AO + CE` (`210800`), so in the saved circuit STA read RAM into A instead of writing it. `instruction_rom.rom` had the same word. Both now match the generator; the old ROM is kept in `emulator/roms_as_built/` so the dashboard can still show the bug. Every other ROM in both circuits matches its generator and its `.rom` file.
 - The hardware's Fibonacci and primes listings run unchanged on the Logisim 8-bit design (with the generator's ROM), in fewer clock cycles.
 
 ## Use
@@ -40,7 +40,7 @@ node emulator/run_tests.js h02 eater       # some machines only
 
 Node is in the `devtools` conda env (`/home/robbie/miniforge3/envs/devtools/bin/node`).
 
-Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware programs. H0.1 fails only the stack and fixes tests. The Logisim 8-bit design passes Fibonacci, primes, the SAR test and the blinky with the generator's ROM, and fails Fibonacci and primes with the saved ROM (STA). The Ben Eater design passes its 5 programs.
+Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware programs. H0.1 fails only the stack and fixes tests. The Logisim 8-bit design passes Fibonacci, primes, the SAR test and the blinky, and fails Fibonacci and primes with the ROM from before the STA fix. The Ben Eater design passes its 5 programs.
 
 ## Dashboard
 
