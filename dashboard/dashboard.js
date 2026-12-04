@@ -455,6 +455,7 @@
     setVariant(variant);
     $("romset-select").value = variant.id;
     $("romset-select").title = variant.notes;
+    $("romset-select").classList.toggle("buggy", !!variant.buggy);
     buildBoard();
     fillProgramSelect();
     const list = programsFor(variant);
@@ -829,13 +830,17 @@
 
   // ------------------------------------------------------------------ setup
   function init() {
+    // working machines first; the ones with known ROM bugs greyed out in their own group, still selectable
     const rsel = $("romset-select");
+    const buggyGroup = el("optgroup", "buggy");
+    buggyGroup.label = "Known bugs (try them if you like)";
     for (const m of D.machines) {
-      const o = el("option", "", m.name);
+      const o = el("option", m.buggy ? "buggy" : "", m.name);
       o.value = m.id;
       o.title = m.notes;
-      rsel.append(o);
+      (m.buggy ? buggyGroup : rsel).append(o);
     }
+    if (buggyGroup.childElementCount) rsel.append(buggyGroup);
     rsel.addEventListener("change", () => {
       const v = D.machines.find((m) => m.id === rsel.value);
       if (v) switchMachine(v, true);

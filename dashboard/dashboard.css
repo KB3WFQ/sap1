@@ -97,6 +97,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #status-step { font-weight: 600; }
 #status-machine { color: var(--muted); }
 #program-select, #romset-select { max-width: 300px; }
+/* machines with known ROM bugs: greyed out, still selectable */
+#romset-select option { color: var(--text); }
+#romset-select optgroup.buggy { color: var(--muted); font-style: normal; }
+#romset-select option.buggy, #romset-select.buggy { color: var(--muted); }
 .eeprom .led-cell .lbl.unused { opacity: .35; }
 .mc th.unused { opacity: .35; }
 #status-desc { font-family: var(--mono); font-size: 12px; }
