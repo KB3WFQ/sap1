@@ -141,14 +141,8 @@ class Short(render.Video):
         self.logo = Image.open(LOGO).convert("RGBA").resize((LOGO_PX, LOGO_PX), Image.LANCZOS)
 
     def finish(self, img, t=None):
-        """The R3 tile on every frame, except while the splash (which shows the full logo) is up; it fades in with
-        the board."""
-        a = 1.0 if t is None or t >= self.intro else max(0.0, min(1.0, (t - (self.intro - 0.6)) / 0.6))
-        if a > 0:
-            mask = self.logo.getchannel("A")
-            if a < 1:
-                mask = mask.point(lambda v: int(v * a))
-            img.paste(self.logo, (LOGO_X, LOGO_Y), mask)
+        """The R3 tile in the top right of every frame, splash and result card included."""
+        img.paste(self.logo, (LOGO_X, LOGO_Y), self.logo)
         return img
 
     # ------------------------------------------------------------------ pacing
@@ -574,8 +568,9 @@ class Short(render.Video):
     def thumb(self, frame_rgb, out_path):
         """1080 x 1920 cover for Shorts and Reels: the running board, dimmed, with a band holding the black-and-red
         R3 logo on a white circle, the program, machine and result in large type, all inside the middle 3:4 (the part
-        a profile grid shows). No corner tile here: the logo is the mark."""
+        a profile grid shows), and the R3 tile in the top right at full strength, as on every frame."""
         im = Image.blend(frame_rgb, Image.new("RGB", frame_rgb.size, C["bg"]), 0.45)
+        self.finish(im)
         tag, tagc, *_ = self.outro_card()
         if not COVER_LOGO.exists():
             raise SystemExit(f"R3 logo not found: {COVER_LOGO} (copy r3-logo-color-1024.png into video/assets/ "
