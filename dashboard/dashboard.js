@@ -86,25 +86,43 @@
   const solid = (c) => new Array(8).fill(c);
 
   // ------------------------------------------------------------------ modules
+  // Laid out like the board: the bus runs down the middle; an inner array is a row split in two,
+  // with the card that connects to the bus on the bus side.
   const LEFT = [
-    { id: "clock", title: "Clock and T-state counter", kind: "clock" },
-    { id: "sp", title: "Stack pointer (C register)", colors: solid("purple"), get: (c) => c.sp, out: "SPO", ins: ["SPI"] },
-    { id: "mar", title: "Memory address register", colors: solid("yellow"), get: (c) => c.mar, ins: ["MI"] },
-    { id: "ram", title: "RAM at the address", colors: solid("red"), get: (c) => c.ram[c.mar], out: "RO", ins: ["RI"] },
-    { id: "ir", title: "Instruction register", colors: ["blue", "blue", "blue", "blue", "yellow", "yellow", "yellow", "yellow"], get: (c) => c.ir, out: "IO", ins: ["II"] },
+    { id: "clock", title: "Clock", kind: "clock" },
+    { id: "sp", title: "Stack pointer (C register)", colors: solid("purple"), get: (c) => c.sp, out: "SPO", ins: ["SPI"], bused: true },
+    { id: "mar", title: "Memory address register", colors: solid("yellow"), get: (c) => c.mar, ins: ["MI"], bused: true },
+    { id: "ram", title: "RAM at the address", colors: solid("red"), get: (c) => c.ram[c.mar], out: "RO", ins: ["RI"], bused: true },
+    [
+      { id: "tstate", title: "T-state counter", kind: "tstate" },
+      { id: "ir", title: "Instruction register", colors: ["blue", "blue", "blue", "blue", "yellow", "yellow", "yellow", "yellow"], get: (c) => c.ir, out: "IO", ins: ["II"], bused: true },
+    ],
   ];
   const RIGHT = [
-    { id: "pc", title: "Program counter", colors: solid("green"), get: (c) => c.pc, out: "CO", ins: [], kind: "pc" },
-    { id: "flags", title: "Flags", kind: "flags", ins: ["FI"] },
-    { id: "a", title: "A register", colors: solid("red"), get: (c) => c.a, out: "AO", ins: ["AI"] },
-    { id: "alu", title: "ALU (two 74LS181s + shift ROM)", colors: solid("red"), get: (c, v) => v.alu.value, out: "EO", ins: [], kind: "alu" },
-    { id: "b", title: "B register", colors: solid("red"), get: (c) => c.b, out: "BO", ins: ["BI"] },
-    { id: "out", title: "Output register and display", kind: "out", ins: ["OI"] },
+    [
+      { id: "pc", title: "Program counter", colors: solid("green"), get: (c) => c.pc, out: "CO", ins: [], kind: "pc", bused: true },
+      { id: "flags", title: "Flags", kind: "flags", ins: ["FI"] },
+    ],
+    { id: "a", title: "A register", colors: solid("red"), get: (c) => c.a, out: "AO", ins: ["AI"], bused: true },
+    { id: "alu", title: "ALU (two 74LS181s + shift ROM)", colors: solid("red"), get: (c, v) => v.alu.value, out: "EO", ins: [], kind: "alu", bused: true },
+    { id: "b", title: "B register", colors: solid("red"), get: (c) => c.b, out: "BO", ins: ["BI"], bused: true },
+    { id: "out", title: "Output register and display", kind: "out", ins: ["OI"], bused: true },
   ];
+  function makeColumn(specs, parent) {
+    for (const s of specs) {
+      if (Array.isArray(s)) {
+        const row = el("div", "split-row");
+        parent.append(row);
+        s.forEach((x) => makeModule(x, row));
+      } else {
+        makeModule(s, parent);
+      }
+    }
+  }
   const mods = {};
 
   function makeModule(spec, parent) {
-    const box = el("div", "module");
+    const box = el("div", spec.bused ? "module bused" : "module");
     const head = el("div", "module-head");
     const title = el("span", "module-title", spec.title);
     const value = el("span", "module-value");
@@ -112,8 +130,9 @@
     box.append(head);
     const m = { spec, box, value };
     if (spec.kind === "clock") {
+      [m.clk, m.hlt] = ledRow(box, ["blue", "red"], ["CLK", "HLT"]);
+    } else if (spec.kind === "tstate") {
       m.tleds = ledRow(box, solid("green"), ["T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7"]);
-      m.hlt = ledRow(box, ["red"], ["HLT"])[0];
     } else if (spec.kind === "flags") {
       m.fleds = ledRow(box, ["green", "green", "green"], ["S", "C", "Z"]);
     } else if (spec.kind === "out") {
@@ -188,25 +207,23 @@
     return s.padStart(4, " ").slice(-4);
   }
 
-  // bus: horizontal band across the board, a row of 8 LEDs plus 8 wires that light per bit
+  // bus: a tall card between the halves; LEDs in a row at the top, 8 vertical wires that light per bit
   const bus = {};
   function makeBus() {
-    const band = $("bus-band");
+    const col = $("bus-col");
     const head = el("div", "bus-head");
-    head.append(el("span", "module-title", "Bus"));
-    bus.leds = ledRow(head, solid("red"), BIT_LABELS);
-    bus.value = el("span", "bus-value");
-    bus.driver = el("span", "bus-driver");
-    head.append(bus.value, bus.driver);
-    band.append(head);
+    bus.value = el("div", "bus-value");
+    bus.driver = el("div", "bus-driver");
+    head.append(el("div", "module-title", "Bus"), bus.value, bus.driver);
+    col.append(head);
+    bus.leds = ledRow(col, solid("red"), BIT_LABELS);
     const wires = el("div", "bus-wires");
-    bus.wires = BIT_LABELS.map((lbl) => {
-      const w = el("div", "wire");
-      w.append(el("span", "lbl", `D${lbl}`), el("div", "line"));
+    bus.wires = BIT_LABELS.map(() => {
+      const w = el("div", "vwire");
       wires.append(w);
       return w;
     });
-    band.append(wires);
+    col.append(wires);
   }
 
   // control word panel
@@ -534,17 +551,21 @@
       }
     }
 
-    // clock
+    // clock and T-state counter
     const ck = mods.clock;
-    ck.tleds.forEach((l, i) => l.classList.toggle("on", i === cpu.t));
+    ck.clk.classList.toggle("on", state.running && !cpu.halted);
     ck.hlt.classList.toggle("on", cpu.halted);
-    ck.value.innerHTML = `<b>T${cpu.t}</b>`;
-    ck.note.textContent = `cycle ${cpu.cycle} · instruction ${cpu.instrCount} · ROM address ${hexW((cpu.ir << 3) | cpu.t, 3)}`;
+    ck.value.innerHTML = cpu.halted ? "<b>halted</b>" : state.running ? `<b>running</b> ${$("speed-label").textContent}` : "<b>stopped</b>";
+    ck.note.textContent = `cycle ${cpu.cycle} · instruction ${cpu.instrCount}`;
+    const ts = mods.tstate;
+    ts.tleds.forEach((l, i) => l.classList.toggle("on", i === cpu.t));
+    ts.value.innerHTML = `<b>T${cpu.t}</b>`;
+    ts.note.textContent = `ROM address ${hexW((cpu.ir << 3) | cpu.t, 3)}`;
     // registers' notes
     mods.sp.note.textContent = cpu.sp ? `points at ${hex2(cpu.sp)} = ${hex2(cpu.ram[cpu.sp])}` : "";
     mods.ram.note.textContent = `RAM[${hex2(cpu.mar)}]`;
     mods.ir.note.textContent = `${opName(cpu.ir)}${cpu.t < 2 ? " (previous; fetch in progress)" : ""}`;
-    mods.pc.note.textContent = `jump LED lit = no jump (active-low load)`;
+    mods.pc.note.textContent = "jump LED lit = no jump";
     mods.pc.jump.classList.toggle("on", !v.load);
     const a = v.alu;
     mods.alu.note.textContent = `${a.name} · S=${a.s.toString(2).padStart(4, "0")} M=${a.m} Cn=${a.cnPin} L=${a.l.toString(2).padStart(3, "0")} · carry ${a.carry}`;
@@ -738,8 +759,8 @@
 
   // ------------------------------------------------------------------ setup
   function init() {
-    LEFT.forEach((s) => makeModule(s, $("col-left")));
-    RIGHT.forEach((s) => makeModule(s, $("col-right")));
+    makeColumn(LEFT, $("col-left"));
+    makeColumn(RIGHT, $("col-right"));
     makeBus();
     makeControlWord();
     makeMemory();

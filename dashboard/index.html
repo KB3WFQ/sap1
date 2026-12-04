@@ -43,8 +43,8 @@
 <main class="layout">
   <section class="board-col">
     <div class="board">
-      <div class="bus-band" id="bus-band"></div>
       <div class="col" id="col-left"></div>
+      <div class="bus-col" id="bus-col"></div>
       <div class="col" id="col-right"></div>
     </div>
 
@@ -71,6 +71,32 @@
         <textarea id="export-text" readonly rows="6"></textarea>
       </div>
     </section>
+
+    <div class="lower-row">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Memory</h2>
+          <span class="legend"><i class="k-pc"></i>PC <i class="k-mar"></i>MAR <i class="k-sp"></i>SP <i class="k-wr"></i>written</span>
+        </div>
+        <div class="memory" id="memory"></div>
+      </section>
+      <div class="lower-stack">
+        <section class="panel">
+          <div class="panel-head"><h2>Warnings</h2><span class="muted" id="warn-count"></span></div>
+          <ul class="warnings" id="warnings"></ul>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Hardware options</h2></div>
+          <label class="field inline">Carry flag stores
+            <select id="carry-select">
+              <option value="pin">the 74LS181 carry-out pin (low on carry)</option>
+              <option value="true">the true carry</option>
+            </select>
+          </label>
+          <p class="muted">Not yet confirmed on the board. None of the bundled programs uses JC or JNC.</p>
+        </section>
+      </div>
+    </div>
   </section>
 
   <aside class="side-col">
@@ -107,29 +133,6 @@
       </div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Memory</h2>
-        <span class="legend"><i class="k-pc"></i>PC <i class="k-mar"></i>MAR <i class="k-sp"></i>SP <i class="k-wr"></i>written</span>
-      </div>
-      <div class="memory" id="memory"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><h2>Warnings</h2><span class="muted" id="warn-count"></span></div>
-      <ul class="warnings" id="warnings"></ul>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><h2>Hardware options</h2></div>
-      <label class="field inline">Carry flag stores
-        <select id="carry-select">
-          <option value="pin">the 74LS181 carry-out pin (low on carry)</option>
-          <option value="true">the true carry</option>
-        </select>
-      </label>
-      <p class="muted">Not yet confirmed on the board. None of the bundled programs uses JC or JNC.</p>
-    </section>
   </aside>
 </main>
 

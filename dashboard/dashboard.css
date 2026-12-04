@@ -99,12 +99,16 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #status-msg { color: var(--bp); font-weight: 600; }
 
 /* ------------------------------------------------------------------ layout */
+/* the computer on the left, the code (the focus) on the right with most of the screen height */
 .layout {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+  display: grid; grid-template-columns: minmax(0, 56fr) minmax(420px, 44fr);
   gap: 16px; padding: 16px 20px; align-items: start;
 }
 .board-col, .side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .side-col { position: sticky; top: 92px; max-height: calc(100vh - 108px); overflow: auto; }
+.lower-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); gap: 16px; align-items: start; }
+.lower-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 900px) { .lower-row { grid-template-columns: 1fr; } }
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }
   .side-col { position: static; max-height: none; }
@@ -118,15 +122,33 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 
 /* ------------------------------------------------------------------ board */
 .board {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 180px minmax(0, 1fr); gap: 16px;
 }
+/* two cards side by side (T-state | IR, PC | flags); they stack when the column gets too narrow */
+.split-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 10px; }
+.split-row .module { padding: 7px 8px; }
+.split-row .leds { gap: 2px; }
+.split-row .led { width: 13px; height: 13px; }
+.split-row .led-gap { width: 4px; }
+
+/* connector stubs: a module's link to the bus lights orange when it drives, green when it latches */
+.module.bused { position: relative; }
+.module.bused::after {
+  content: ""; position: absolute; top: 50%; width: 18px; height: 4px; margin-top: -2px;
+  background: var(--line); border-radius: 2px;
+}
+#col-left .module.bused::after { right: -20px; }
+#col-right .module.bused::after { left: -20px; }
+.module.bused.drive::after { background: var(--drive); box-shadow: 0 0 5px var(--drive); }
+.module.bused.latch::after { background: var(--latch); box-shadow: 0 0 5px var(--latch); }
+@media (max-width: 700px) { .module.bused::after { display: none; } }
 @media (max-width: 700px) {
   .board { grid-template-columns: 1fr; }
 }
-.col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 
 .module {
-  background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 7px 10px;
   transition: border-color .08s;
 }
 .module.drive { border-color: var(--drive); }
@@ -136,17 +158,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .module-title { font-weight: 600; font-size: 13px; }
 .module-value { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .module-value b { color: var(--text); font-weight: 600; }
-.module-note { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1.4em; font-family: var(--mono); }
-.badges { display: flex; gap: 4px; margin-top: 6px; min-height: 18px; }
+.module-note { font-size: 11.5px; color: var(--muted); margin-top: 3px; min-height: 1.4em; font-family: var(--mono); }
+.badges { display: flex; gap: 4px; margin-top: 4px; min-height: 16px; }
 .badge { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 9px; letter-spacing: .03em; }
 .badge.drive { background: var(--drive); color: #fff; }
 .badge.latch { background: var(--latch); color: #1d2b12; }
 
-.leds { display: flex; gap: 6px; margin-top: 8px; flex-wrap: nowrap; }
+.leds { display: flex; gap: 5px; margin-top: 6px; flex-wrap: nowrap; }
 .led-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .led-cell .lbl { font-size: 9px; color: var(--muted); font-family: var(--mono); }
 .led {
-  width: 16px; height: 16px; border-radius: 50%;
+  width: 14px; height: 14px; border-radius: 50%;
   background: var(--led-off); border: 1px solid rgba(0, 0, 0, .12);
 }
 .led.on { box-shadow: 0 0 6px 1px var(--glow), inset 0 -2px 3px rgba(0, 0, 0, .2); }
@@ -158,29 +180,30 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .led.white { --glow: var(--led-white); } .led.white.on { background: var(--led-white); }
 .led-gap { width: 6px; }
 
-/* bus: a horizontal band across the top of the board, LEDs in a row plus 8 lit wires */
-.bus-band {
-  grid-column: 1 / -1;
-  background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px;
+/* bus: a tall card between the two halves; its LEDs in a row at the top, 8 vertical wires below */
+.bus-col {
+  display: flex; flex-direction: column;
+  background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 10px 10px 12px;
 }
-.bus-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.bus-head .leds { margin-top: 0; }
-.bus-head .led { width: 20px; height: 20px; }
-.bus-value { font-family: var(--mono); font-size: 13px; font-weight: 600; }
-.bus-driver { font-size: 12px; color: var(--muted); }
+.bus-head { text-align: center; }
+.bus-value { font-family: var(--mono); font-size: 13px; font-weight: 600; margin-top: 2px; }
+.bus-driver { font-size: 11px; color: var(--muted); min-height: 1.5em; }
 .bus-driver.conflict { color: var(--bp); font-weight: 700; }
-.bus-wires { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-.wire { display: grid; grid-template-columns: 22px 1fr; align-items: center; }
-.wire .lbl { font: 9px var(--mono); color: var(--muted); }
-.wire .line { height: 3px; border-radius: 2px; background: var(--led-off); }
-.wire.on .line { background: var(--led-red); box-shadow: 0 0 5px var(--led-red); }
+.bus-col .leds { display: grid; grid-template-columns: repeat(8, 1fr); gap: 0; margin-top: 8px; }
+.bus-col .led { width: 15px; height: 15px; }
+.bus-wires { flex: 1; display: grid; grid-template-columns: repeat(8, 1fr); margin-top: 6px; min-height: 60px; }
+.vwire { justify-self: center; width: 4px; height: 100%; border-radius: 2px; background: var(--led-off); }
+.vwire.on { background: var(--led-red); box-shadow: 0 0 5px var(--led-red); }
+@media (max-width: 700px) {
+  .bus-wires { min-height: 40px; flex: none; height: 40px; }
+}
 
 /* seven-segment output display */
 .display {
   display: flex; gap: 6px; justify-content: center; margin-top: 8px;
   padding: 8px; background: var(--display-bg); border-radius: 8px; border: 1px solid var(--line);
 }
-.display svg { width: 30px; height: 50px; }
+.display svg { width: 24px; height: 40px; }
 .display .seg { fill: var(--seg-off); }
 .display .seg.on { fill: var(--seg-on); }
 .display-mode { margin-top: 8px; width: 100%; }
@@ -217,9 +240,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 /* ------------------------------------------------------------------ listing */
 .listing-panel { display: flex; flex-direction: column; }
 .listing {
-  font: 12px/1.5 var(--mono); max-height: 46vh; overflow: auto;
+  font: 13px/1.55 var(--mono); height: calc(100vh - 390px); min-height: 340px; overflow: auto;
   border: 1px solid var(--line); border-radius: 6px; background: var(--card-2);
 }
+@media (max-width: 1100px) { .listing { height: 70vh; } }
 .ln { display: grid; grid-template-columns: 36px 72px 1fr; white-space: pre; }
 .ln .num { color: var(--muted); text-align: right; padding-right: 6px; cursor: pointer; user-select: none; }
 .ln .num:hover { color: var(--bp); }
@@ -232,7 +256,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .ln.read { box-shadow: inset 3px 0 0 var(--accent); }
 .ln.cur.read { box-shadow: inset 3px 0 0 var(--accent); }
 .ln .c { color: var(--muted); }
-.editor textarea { min-height: 46vh; }
+.editor textarea { height: calc(100vh - 390px); min-height: 340px; font-size: 13px; }
 .editor-actions { display: flex; gap: 6px; margin-top: 6px; }
 .asm-errors { color: var(--bp); font-size: 12px; font-family: var(--mono); }
 .asm-errors div { margin-top: 4px; }
