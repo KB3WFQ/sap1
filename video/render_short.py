@@ -563,8 +563,14 @@ class Short(render.Video):
         logo = logo.resize((lw, lh), Image.LANCZOS)
         disc.alpha_composite(logo, ((d - lw) // 2, (d - lh) // 2))
         top = 28 + COVER_CIRCLE_D + 26                   # band space above the title block
-        h = top + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 26
-        y0 = 480 - h / 2
+        # the band is the same size on every cover (room for a three-line title, the machine and the result pill)...
+        h = max(top + 48 * 3 + 10 + 28 + 64 + 26,
+                top + 48 * len(tl) + 10 + 28 * len(sl) + (64 if tag != "DONE" else 0) + 26)
+        # ...and the circle sits at the same height on every cover: centred where the splash centres the full logo,
+        # so the covers line up in a grid and the cover and the opening splash match
+        with Image.open(FULL_LOGO) as fl:
+            splash_mid = SPLASH_LOGO_TOP + SPLASH_LOGO_W * fl.height / fl.width / 2
+        y0 = splash_mid - COVER_CIRCLE_D / 2 - 28
         band = Image.new("RGB", im.size, C["bg"])
         mask = Image.new("L", im.size, 0)
         ImageDraw.Draw(mask).rectangle([0, int(y0 * S), im.width, int((y0 + h) * S)], fill=235)
