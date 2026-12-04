@@ -50,7 +50,7 @@ Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware prog
 - **Microcode** shows the current instruction's 8 steps. Clicking a cell toggles that bit in the browser's copy of the ROM; **Export edits** prints lines for that machine's generator.
 - The listing highlights the instruction being executed (yellow), its argument bytes (pale) and the byte RAM is reading (blue bar). Click a line number for a breakpoint.
 - Programs can be edited, opened and downloaded as `.rmx`. Nothing leaves the browser.
-- Link state: `index.html#machine=eater&program=eater_multiply&cycles=50&display=shex`.
+- Link state: `index.html#machine=eater&program=eater_multiply&cycles=50&display=shex`. A link that names a program starts running at once (as the videos do); one with `cycles=` stops at that cycle. `run=0` keeps any link stopped, `run=1` runs even after `cycles=`.
 
 ## Assembler
 

@@ -942,6 +942,10 @@
       if (info && state.cpu.has(info.cw, "RI") && !info.halt) state.written.add(mar);
     }
     render();
+    // A link that names a program opens it already running, as in the videos (the Shorts' post links). A link
+    // to a moment (cycles=) stays stopped there; run=0 keeps any link stopped, run=1 runs even from a moment.
+    const runParam = params.get("run");
+    if (runParam !== "0" && (params.has("run") || (wantP && !params.has("cycles")))) run();
   }
 
   function exitEditor() {
