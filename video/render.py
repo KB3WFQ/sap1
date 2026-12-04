@@ -978,7 +978,7 @@ class Video:
             summ = f"#{first_bad + 1} is {got[first_bad]}" + (f", expected {e}" if e is not None else ", expected no more")
             col = C["bad"]
         elif len(got) >= len(exp):
-            summ, col = f"all {len(exp)} expected outputs match", C["ok"]
+            summ, col = (f"all {len(exp)} expected outputs match" if len(exp) > 1 else "matches the expected output"), C["ok"]
         else:
             summ, col = f"{len(got)} of {len(exp)} expected, all matching", C["muted"]
         put_text(canvas, px1 - 16, 852, summ, "ui-sb", 15, col, align="r")
@@ -1035,7 +1035,8 @@ class Video:
             detail = "This program only drives the bus; it has no output to check."
         elif fb < 0 and not p["broken"]:
             tag, tagc = "PASS", C["ok"]
-            head = f"All {len(exp)} outputs match the expected list"
+            head = (f"All {len(exp)} outputs match the expected list" if len(exp) > 1 else
+                    f"The output is {exp[0]}, as expected")
             detail = (f"Halted after {cyc}." if r["halted"] else
                       f"The program loops forever; the run stops after the last expected output ({cyc}).")
         else:
@@ -1181,7 +1182,10 @@ def main():
                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
                "-map", "0:v", "-map", "1:a", "-shortest",
-               "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+               # setparams tags the frames themselves: newer ffmpeg copies colour tags from the frames to the
+               # encoder, so -color_primaries/-color_trc alone came out "unknown"
+               "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+                      "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
                "-c:v", "libx264", "-preset", a.preset, "-crf", str(a.crf), "-tune", "animation",
                "-profile:v", "high", "-level:v", "5.1", "-g", "15", "-bf", "2", "-rc-lookahead", "20",
                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
