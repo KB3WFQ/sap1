@@ -769,7 +769,8 @@
     return k;
   }
 
-  // Called from a click or key press (the only time a browser lets a page start audio).
+  // Start (or wake) the audio. Browsers allow it during a click, tap or key press, or at load when the visitor
+  // has already let this site play sound; otherwise the context stays suspended until the next try.
   function unlockAudio() {
     if (!sound.on) return;
     if (!sound.ctx) {
@@ -782,8 +783,43 @@
       const k = tickSamples(sound.ctx.sampleRate);
       sound.tick = sound.ctx.createBuffer(1, k.length, sound.ctx.sampleRate);
       sound.tick.getChannelData(0).set(k);
+      sound.ctx.onstatechange = updateSoundButton;
     }
-    if (sound.ctx.state !== "running") sound.ctx.resume();
+    if (sound.ctx.state !== "running") {
+      const p = sound.ctx.resume();
+      if (p && p.then) p.then(updateSoundButton, () => { /* not allowed yet: the next click tries again */ });
+    }
+    updateSoundButton();
+  }
+  // At load: only where the browser says sound may start without a click (so it never logs an autoplay warning).
+  function soundAllowedNow() {
+    try {
+      if (navigator.getAutoplayPolicy) return navigator.getAutoplayPolicy("audiocontext") === "allowed";
+    } catch (err) { /* not supported */ }
+    return !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+  }
+  // The button says what a click will do: wake the sound the browser is holding back, mute it, or unmute it.
+  function updateSoundButton() {
+    const b = $("btn-sound");
+    if (!b) return;
+    const waiting = sound.on && !audible();
+    b.textContent = !sound.on ? "Unmute" : waiting ? "Turn sound on" : "Mute";
+    b.classList.toggle("waiting", waiting);
+    b.title = waiting ? "Your browser keeps pages silent until you click or press a key (M)" : "Clock tick sound on or off (M)";
+    b.setAttribute("aria-pressed", sound.on ? "false" : "true");
+  }
+  // A press records whether the sound was being held back, so the click that wakes it never also mutes it.
+  function onPress() {
+    sound.pressWasSilent = sound.on && !audible();
+    unlockAudio();
+  }
+  function toggleSoundFromUser() {
+    if (sound.pressWasSilent) {
+      sound.pressWasSilent = false;
+      unlockAudio();
+      return;
+    }
+    setSound(!sound.on, true);
   }
 
   // n clock pulses just happened, `spacing` seconds apart.
@@ -849,9 +885,8 @@
   function setSound(on, fromUser) {
     sound.on = on;
     if (!on) stopBuzz();
-    else if (fromUser) unlockAudio();
-    $("btn-sound").textContent = on ? "Mute" : "Unmute";
-    $("btn-sound").setAttribute("aria-pressed", on ? "false" : "true");
+    else if (fromUser || soundAllowedNow()) unlockAudio();
+    updateSoundButton();
     try { localStorage.setItem("rmx-sound", on ? "on" : "off"); } catch (err) { /* private mode */ }
   }
 
@@ -1046,15 +1081,17 @@
     let soundSaved = "on";
     try { soundSaved = localStorage.getItem("rmx-sound") || "on"; } catch (err) { /* ignore */ }
     setSound(soundSaved !== "off", false);
-    $("btn-sound").addEventListener("click", () => setSound(!sound.on, true));
-    // the first click or key press anywhere lets the page make sound (a linked program is already running by then)
-    document.addEventListener("pointerdown", unlockAudio, true);
-    document.addEventListener("keydown", unlockAudio, true);
+    $("btn-sound").addEventListener("click", toggleSoundFromUser);
+    // Any click, tap or key press wakes the sound (a linked program is already running by then). Browsers differ
+    // on which of these events may start audio (Safari and Firefox want the click or release, not the press).
+    document.addEventListener("pointerdown", onPress, true);
+    document.addEventListener("keydown", onPress, true);
+    for (const type of ["pointerup", "mouseup", "click", "touchend", "keyup"]) document.addEventListener(type, unlockAudio, true);
 
     document.addEventListener("keydown", (e) => {
       const tag = (e.target.tagName || "").toLowerCase();
       if (tag === "textarea" || tag === "input" || tag === "select" || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "m" || e.key === "M") { setSound(!sound.on, true); return; }
+      if (e.key === "m" || e.key === "M") { toggleSoundFromUser(); return; }
       if (e.key === " ") { e.preventDefault(); stepClock(); }
       else if (e.key === "n" || e.key === "N") stepInstruction();
       else if (e.key === "r" || e.key === "R") { if (state.running) { pause(); render(); } else run(); }
