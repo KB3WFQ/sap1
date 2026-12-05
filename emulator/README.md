@@ -38,11 +38,13 @@ node emulator/run_tests.js                 # every machine; results marked @brok
 node emulator/run_tests.js h02 eater       # some machines only
 ```
 
-Node is in the `devtools` conda env (`/home/robbie/miniforge3/envs/devtools/bin/node`).
+Any recent Node runs them (no packages needed).
 
 Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware programs. H0.1 fails only the stack and fixes tests. The Logisim 8-bit design passes Fibonacci, primes, the SAR test and the blinky, and fails Fibonacci and primes with the ROM from before the STA fix. The Ben Eater design passes its 5 programs.
 
 ## Dashboard
+
+Live at **[r3radioresearch.com/sap1](https://r3radioresearch.com/sap1/)** (the files in `dashboard/`, served as they are).
 
 - **Machine** picks the design; the board, control word, microcode grid, memory map and program list follow it.
 - **Step clock** pulses the clock once; the panel shows the step about to be clocked: control word, bus, ALU output.
@@ -51,6 +53,8 @@ Results on 2026-12-04: every result as expected. H0.2 passes all 5 hardware prog
 - The listing highlights the instruction being executed (yellow), its argument bytes (pale) and the byte RAM is reading (blue bar). Click a line number for a breakpoint.
 - Programs can be edited, opened and downloaded as `.rmx`. Nothing leaves the browser.
 - Link state: `index.html#machine=eater&program=eater_multiply&cycles=50&display=shex`. A link that names a program starts running at once (as the videos do); one with `cycles=` stops at that cycle. `run=0` keeps any link stopped, `run=1` runs even after `cycles=`.
+- Sound: a tick on every clock pulse (the videos' tick), a buzz above 100 Hz. **Mute** or M turns it off. Browsers keep it silent until the first click or key press.
+- The listing's bytes column is as wide as the program's longest line (H0.2's `CALL` is 3 bytes).
 
 ## Assembler
 

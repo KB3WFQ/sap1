@@ -33,7 +33,7 @@ INTRO, OUTRO, TOTAL = 3.0, 6.0, 60.0
 SLOW_RATE, SLOW_SECONDS, RAMP_SECONDS, HOLD_SECONDS = 1.5, 14.0, 8.0, 1.5
 LEVELS = 16              # LED brightness steps
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
-LINK = "r3radioresearch.com/sap1"   # shown on screen: the SAP-1 Redux article (alias of /p/sap1-redux/)
+LINK = "r3radioresearch.com/sap1"   # shown on screen: the live emulator page (this repo's dashboard/)
 
 
 def hexc(h):
