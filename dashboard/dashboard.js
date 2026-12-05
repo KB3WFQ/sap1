@@ -31,6 +31,7 @@
     asm: null,
     cpu: null,
     running: false,
+    pulses: 0,
     speed: 10,
     budget: 0,
     lastTs: 0,
@@ -479,6 +480,12 @@
       if (!byLine.has(ln)) byLine.set(ln, []);
       byLine.get(ln).push(a);
     }
+    // Bytes column as wide as the longest line (H0.2's CALL is 3 bytes), 2 to 4 hex pairs; a longer .db line
+    // ends in an ellipsis and lists every byte in its tooltip.
+    let longest = 0;
+    for (const addrs of byLine.values()) longest = Math.max(longest, addrs.length);
+    const pairs = Math.min(4, Math.max(2, longest));
+    box.style.setProperty("--bytes-ch", String(pairs * 3 - 1));
     state.lineEls = asm.lines.map((text, i) => {
       const row = el("div", "ln");
       const num = el("span", "num", String(i + 1));
@@ -489,8 +496,9 @@
         row.classList.toggle("bp", state.breakpoints.has(i));
       });
       const addrs = byLine.get(i) || [];
-      const bytes = el("span", "bytes", addrs.map((a) => asm.memory[a].toString(16).padStart(2, "0")).join(" "));
-      if (addrs.length) bytes.title = `at ${hex2(addrs[0])}`;
+      const hexBytes = addrs.map((a) => asm.memory[a].toString(16).padStart(2, "0")).join(" ");
+      const bytes = el("span", "bytes", hexBytes);
+      if (addrs.length) bytes.title = addrs.length > pairs ? `at ${hex2(addrs[0])}: ${hexBytes}` : `at ${hex2(addrs[0])}`;
       const src = el("span", "src");
       const m = text.match(/^(.*?)((?:\/\/|;|#).*)?$/);
       src.append(document.createTextNode(m[1]));
@@ -734,6 +742,119 @@
     $("warn-count").textContent = cpu.warnings.length ? `${cpu.warnings.length}` : "none";
   }
 
+  // ------------------------------------------------------------------ sound
+  // A tick on every clock pulse, the same tick as the videos' soundtrack (video/soundtrack.py). Up to 100 Hz it is
+  // one tick per real pulse, in step with the LEDs; faster clocks run the ticks together into a buzz whose rate
+  // keeps rising, but slowly (100 Hz x (rate / 100)^0.35), each tick quieter the faster they come. Made here with
+  // Web Audio, no sound files. Browsers keep a page silent until its first click or key press.
+  const sound = { on: true, ctx: null, out: null, tick: null, next: 0, loop: null, loopGain: null, loopRate: 0 };
+  const tickRate = (hz) => (hz <= 100 ? hz : 100 * Math.pow(Math.min(hz, 1e6) / 100, 0.35));
+  const tickAmp = (f) => 0.6 * Math.min(1, Math.sqrt(20 / Math.max(f, 1e-9)));
+  const audible = () => sound.on && sound.ctx && sound.ctx.state === "running";
+
+  function tickSamples(sr) {
+    const n = Math.round(0.008 * sr);
+    const k = new Float32Array(n);
+    let seed = 1;
+    const noise = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) * 2 - 1; };
+    let peak = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      k[i] = 0.7 * Math.sin(2 * Math.PI * 2300 * t) * Math.exp(-t / 0.0012) +
+        0.35 * Math.sin(2 * Math.PI * 1150 * t) * Math.exp(-t / 0.0025) +
+        0.2 * noise() * Math.exp(-t / 0.0006);
+      peak = Math.max(peak, Math.abs(k[i]));
+    }
+    for (let i = 0; i < n; i++) k[i] /= peak;
+    return k;
+  }
+
+  // Called from a click or key press (the only time a browser lets a page start audio).
+  function unlockAudio() {
+    if (!sound.on) return;
+    if (!sound.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      sound.ctx = new AC();
+      sound.out = sound.ctx.createGain();
+      sound.out.gain.value = 0.5;
+      sound.out.connect(sound.ctx.destination);
+      const k = tickSamples(sound.ctx.sampleRate);
+      sound.tick = sound.ctx.createBuffer(1, k.length, sound.ctx.sampleRate);
+      sound.tick.getChannelData(0).set(k);
+    }
+    if (sound.ctx.state !== "running") sound.ctx.resume();
+  }
+
+  // n clock pulses just happened, `spacing` seconds apart.
+  function ticks(n, spacing) {
+    if (!n || !audible()) return;
+    const ctx = sound.ctx;
+    const now = ctx.currentTime;
+    let t = Math.max(now, sound.next);
+    if (t > now + 0.15) t = now;
+    const amp = tickAmp(1 / spacing);
+    for (let i = 0; i < n; i++) {
+      const src = ctx.createBufferSource();
+      src.buffer = sound.tick;
+      const g = ctx.createGain();
+      g.gain.value = amp;
+      src.connect(g).connect(sound.out);
+      src.start(t);
+      t += spacing;
+    }
+    sound.next = t;
+  }
+
+  // Faster than 100 Hz: a looped second of ticks at the tick rate, kept going by each animation frame.
+  function buzz(hz) {
+    if (!audible()) return;
+    const ctx = sound.ctx;
+    const f = tickRate(hz);
+    if (!sound.loop || Math.abs(sound.loopRate - f) > 0.5) {
+      stopBuzz();
+      const periods = Math.max(1, Math.round(f));
+      const len = Math.round((ctx.sampleRate * periods) / f);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      const k = sound.tick.getChannelData(0);
+      const amp = tickAmp(f);
+      for (let p = 0; p < periods; p++) {
+        const i0 = Math.round((p * len) / periods);
+        for (let j = 0; j < k.length; j++) d[(i0 + j) % len] += amp * k[j];
+      }
+      sound.loop = ctx.createBufferSource();
+      sound.loop.buffer = buf;
+      sound.loop.loop = true;
+      sound.loopGain = ctx.createGain();
+      sound.loop.connect(sound.loopGain).connect(sound.out);
+      sound.loop.start();
+      sound.loopRate = f;
+    }
+    // goes quiet by itself within a quarter second if the page stops drawing frames (hidden tab)
+    const g = sound.loopGain.gain;
+    const now = ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(1, now);
+    g.setValueAtTime(0, now + 0.25);
+  }
+  function stopBuzz() {
+    if (!sound.loop) return;
+    try { sound.loop.stop(); } catch (err) { /* already stopped */ }
+    sound.loop.disconnect();
+    sound.loop = null;
+    sound.loopRate = 0;
+  }
+
+  function setSound(on, fromUser) {
+    sound.on = on;
+    if (!on) stopBuzz();
+    else if (fromUser) unlockAudio();
+    $("btn-sound").textContent = on ? "Mute" : "Unmute";
+    $("btn-sound").setAttribute("aria-pressed", on ? "false" : "true");
+    try { localStorage.setItem("rmx-sound", on ? "on" : "off"); } catch (err) { /* private mode */ }
+  }
+
   // ------------------------------------------------------------------ running
   function pulse(checkBreak) {
     const cpu = state.cpu;
@@ -745,6 +866,7 @@
     const mar = cpu.mar;
     const info = cpu.step();
     if (!info) return false;
+    state.pulses++;
     if (cpu.has(info.cw, "RI") && !info.halt) state.written.add(mar);
     if (info.halt) { state.msg = haltMessage(); return false; }
     if (info.output !== undefined && state.expect && $("opt-mismatch").checked) {
@@ -778,6 +900,7 @@
     const n = Math.floor(state.budget);
     state.budget -= n;
     const t0 = performance.now();
+    const p0 = state.pulses;
     for (let i = 0; i < n; i++) {
       const check = !state.resumeStep;
       state.resumeStep = false;
@@ -785,6 +908,8 @@
       if ((i & 4095) === 4095 && performance.now() - t0 > 12) break;
     }
     if (max) state.budget = 0;
+    if (state.speed <= 100) { stopBuzz(); ticks(state.pulses - p0, 1 / state.speed); }
+    else if (state.running) buzz(state.speed);
     render();
     if (state.running) requestAnimationFrame(frame);
   }
@@ -801,22 +926,27 @@
   }
   function pause() {
     state.running = false;
+    stopBuzz();
   }
   function stepClock() {
     pause();
     state.msg = "";
+    const p0 = state.pulses;
     pulse(false);
+    ticks(state.pulses - p0, 0.05);
     render();
   }
   function stepInstruction() {
     pause();
     state.msg = "";
     const cpu = state.cpu;
+    const p0 = state.pulses;
     let n = 0;
     do {
       if (!pulse(false)) break;
       n++;
     } while (!cpu.halted && cpu.t !== 0 && n < 64);
+    ticks(state.pulses - p0, 0.05);
     render();
   }
 
@@ -913,9 +1043,18 @@
     setTheme(saved);
     $("btn-theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "night" ? "light" : "night"));
 
+    let soundSaved = "on";
+    try { soundSaved = localStorage.getItem("rmx-sound") || "on"; } catch (err) { /* ignore */ }
+    setSound(soundSaved !== "off", false);
+    $("btn-sound").addEventListener("click", () => setSound(!sound.on, true));
+    // the first click or key press anywhere lets the page make sound (a linked program is already running by then)
+    document.addEventListener("pointerdown", unlockAudio, true);
+    document.addEventListener("keydown", unlockAudio, true);
+
     document.addEventListener("keydown", (e) => {
       const tag = (e.target.tagName || "").toLowerCase();
       if (tag === "textarea" || tag === "input" || tag === "select" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "m" || e.key === "M") { setSound(!sound.on, true); return; }
       if (e.key === " ") { e.preventDefault(); stepClock(); }
       else if (e.key === "n" || e.key === "N") stepInstruction();
       else if (e.key === "r" || e.key === "R") { if (state.running) { pause(); render(); } else run(); }

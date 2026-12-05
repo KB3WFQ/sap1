@@ -252,10 +252,12 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   border: 1px solid var(--line); border-radius: 6px; background: var(--card-2);
 }
 @media (max-width: 1100px) { .listing { height: 70vh; } }
-.ln { display: grid; grid-template-columns: 36px 72px 1fr; white-space: pre; }
+/* bytes column: as many hex pairs as the program's longest line (2 to 4), set by dashboard.js as --bytes-ch;
+   +20px = the .bytes padding (12), borders (2) and right margin (6) */
+.ln { display: grid; grid-template-columns: 36px calc(var(--bytes-ch, 5) * 1ch + 20px) 1fr; white-space: pre; }
 .ln .num { color: var(--muted); text-align: right; padding-right: 6px; cursor: pointer; user-select: none; }
 .ln .num:hover { color: var(--bp); }
-.ln .bytes { color: var(--accent); padding: 0 6px; overflow: hidden; border-left: 1px solid var(--line); border-right: 1px solid var(--line); margin-right: 6px; }
+.ln .bytes { color: var(--accent); padding: 0 6px; overflow: hidden; text-overflow: ellipsis; border-left: 1px solid var(--line); border-right: 1px solid var(--line); margin-right: 6px; }
 .ln .src { padding-right: 8px; }
 .ln.bp .num { color: #fff; background: var(--bp); }
 .ln.cur { background: var(--hl); }
