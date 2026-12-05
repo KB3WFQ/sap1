@@ -22,7 +22,7 @@ python3 video/render_queue.py NAME ...                 # a list of traces into v
 
 `soundtrack.py` adds sound made from the run itself: a tick on every clock edge (they run together into a buzz as the clock speeds up; above 100 Hz the tick rate keeps rising, but more slowly), a note for each output picked by its value, a sour low note for a wrong output, and a chime or buzz on the result card. It copies the video stream untouched and replaces the audio track.
 
-Each Short comes in two sets. `NAME_YouTube.mp4` is the layout above. `NAME_Insta.mp4` is for Facebook and Instagram Reels, whose top bar (avatar, page name, "Reels · 26 seconds", pause / mute) covers the top 13% of the frame: `R3_LAYOUT=insta` moves the header and the R3 tile down to 14% and wins the room back below (shorter modules, three listing lines, no footer line). Both use the same cover.
+Each Short comes in two sets with the same stack of cards (modules 52 high, three listing lines, and an output card with room for three rows of output boxes; each program uses one to three rows, with boxes sized to its number of outputs, so every output is in view from the start). `NAME_YouTube.mp4` starts the stack near the top and has the clock / cycle line and the "R3 Radio Research · link" footer under the progress bar. `NAME_Insta.mp4` is for Facebook and Instagram Reels, whose top bar (avatar, page name, "Reels · 26 seconds", pause / mute) covers the top 13% of the frame: `R3_LAYOUT=insta` starts the stack 80 units lower, at 14%, and leaves the text under the progress bar out to stay clear of the bottom bar. Both use the same cover.
 
 ```
 python3 video/render_short.py TRACE video/out_short/NAME.mp4      # or: render_queue.py --short NAME ...

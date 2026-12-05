@@ -60,34 +60,32 @@ COLW, BUSW, GAP = 190, 96, 8
 LEFT = (X0, X0 + COLW)
 BUS = (LEFT[1] + GAP, LEFT[1] + GAP + BUSW)
 RIGHT = (BUS[1] + GAP, X1)
-BOARD = (118, 494)
-CAP = (502, 578)
-LIST = (586, 694)
-OUTP = (702, 760)
-TL = 786                               # timeline; below this the apps' own caption covers the frame
-MOD_H, LED_Y = 56, 36                  # module height; LED row from a module's top
-HEAD_Y = (74, 98)                      # title and machine-line baselines
-FOOTER = True                          # "R3 Radio Research · link" under the timeline
+MOD_H, LED_Y = 52, 34                  # module height; LED row from a module's top
+OUT_ROWS = 3                           # the output card always has room for 3 rows of standard boxes
 
-# Two sets (user 2026-12-05): _YouTube is the layout above (YouTube's overlay sits right on it). Facebook and
-# Instagram Reels draw a taller top bar: Business Suite's Facebook reel preview covers the top 13.2% of the frame
-# (avatar, page name, "Reels · 26 seconds", pause / mute / more), right over the title and the R3 tile. So
-# R3_LAYOUT=insta (render_queue.py --insta, out_short_insta/) moves the header and tile down 80 units, to 14%,
-# and wins the room back below: modules 52 high, three listing lines, no footer. The output tape then ends at
-# 83%, clear of Facebook's bottom bar (from 93.7%).
+# Two sets (user 2026-12-05). Both use the same stack of cards, top to bottom: header, board (modules 52 high),
+# step caption, listing (3 lines), output card with room for 3 rows of output boxes (user: "enough room for 3
+# rows of output on all"; how many rows a program uses and how big its boxes are is chosen per program, see
+# draw_outputs), then the progress bar. Only where the stack starts and the text under the bar differ:
+#   youtube: header at the top (YouTube's overlay sits right on it, Robert checked on his phone); clock and cycle
+#            text and the "R3 Radio Research · link" footer under the bar.
+#   insta:   R3_LAYOUT=insta (render_queue.py --insta, out_short_insta/): Facebook's Reel top bar covers the top
+#            13.2% of the frame (measured in Business Suite's preview), so the header and tile start 80 units
+#            lower, at 14%; to stay clear of the bottom bar (from 93.7%) there is no text under the progress bar.
 LAYOUT = os.environ.get("R3_LAYOUT", "youtube")
-if LAYOUT == "insta":
-    LOGO_Y = 110 + 80 * S
-    HEAD_Y = (74 + 80, 98 + 80)
-    BOARD = (198, 550)
-    CAP = (558, 634)
-    LIST = (642, 734)
-    OUTP = (742, 800)
-    TL = 826
-    MOD_H, LED_Y = 52, 34
-    FOOTER = False
-elif LAYOUT != "youtube":
+if LAYOUT not in ("youtube", "insta"):
     raise SystemExit(f"R3_LAYOUT must be youtube or insta, not {LAYOUT!r}")
+DY = 80 if LAYOUT == "insta" else 10    # youtube: "the tiniest smidge" lower than the top (Robert, 12-05)
+LOGO_Y = 110 + DY * S
+HEAD_Y = (74 + DY, 98 + DY)            # title and machine-line baselines
+BOARD = (HEAD_Y[0] + 44, HEAD_Y[0] + 44 + 352)
+CAP = (BOARD[1] + 8, BOARD[1] + 8 + 76)
+LIST = (CAP[1] + 8, CAP[1] + 8 + 92)    # 3 listing lines
+OUT_BOX = (32, 22, 4)                  # standard output box: width, height, gap
+OUTP = (LIST[1] + 8, LIST[1] + 8 + 25 + OUT_ROWS * OUT_BOX[1] + (OUT_ROWS - 1) * OUT_BOX[2] + 10)
+TL = OUTP[1] + 16                      # progress bar
+TL_TEXT = LAYOUT == "youtube"          # "Clock 133 Hz" / "cycle 848 of 1,938" under the bar
+FOOTER = LAYOUT == "youtube"           # "R3 Radio Research · link" under that
 
 # Timing: each Short is as long as its program needs, at most 30 s. The clock starts slow enough to read the first
 # captions and then gains the same number of Hz every second until the program ends (no cruise at a fixed speed).
@@ -431,11 +429,12 @@ class Short(render.Video):
         frac = k / max(1, self.n - 1)
         draw.rounded_rectangle([X0 * S, TL * S, (X0 + (X1 - X0) * frac) * S + 1, (TL + 4) * S - 1], radius=2 * S,
                                fill=C["accent"])
-        left = "Halted" if halted else "Stopped" if stopped else "Ready" if t_content <= 0 else \
-            f"Clock {hz_text(rate)}" + (" (fast forward)" if fast else "")
-        put_text(canvas, X0, TL + 22, left, "ui-sb", 12, C["text"])
-        put_text(canvas, X1, TL + 22, f"cycle {int(c['cycle'][k]):,} of {int(c['cycle'][-1]):,}", "mono", 11,
-                 C["muted"], align="r")
+        if TL_TEXT:
+            left = "Halted" if halted else "Stopped" if stopped else "Ready" if t_content <= 0 else \
+                f"Clock {hz_text(rate)}" + (" (fast forward)" if fast else "")
+            put_text(canvas, X0, TL + 22, left, "ui-sb", 12, C["text"])
+            put_text(canvas, X1, TL + 22, f"cycle {int(c['cycle'][k]):,} of {int(c['cycle'][-1]):,}", "mono", 11,
+                     C["muted"], align="r")
 
     def caption(self, canvas, k, fast, rate, halted, stopped, finished):
         c = self.c
@@ -490,26 +489,55 @@ class Short(render.Video):
         # next to the card's "Output" title, not at its right edge (where the like / comment buttons sit)
         sx = x0 + 10 + render.font("ui-sb", int(12 * S)).getlength("Output  ") / S
         put_text(canvas, sx, y0 + 17, summ, "ui-sb", 11, col)
-        cw_, ch_, gap = 32, 22, 4
-        per_row = int((SAFE_R - x0 - 10 + gap) // (cw_ + gap))   # 12 chips, from the left
-        start = 0 if total <= per_row else (max(len(got), 1) - 1) // per_row * per_row
+        rows, per_row, s = self.out_layout()
+        bw, bh, gap = OUT_BOX
+        cw_, ch_ = bw * s, bh * s
+        area_h = OUT_ROWS * bh + (OUT_ROWS - 1) * gap
+        top = y0 + 25 + (area_h - (rows * ch_ + (rows - 1) * gap)) / 2   # the rows in use, centred in the space
+        page = rows * per_row
+        start = 0 if total <= page else (max(len(got), 1) - 1) // page * page
         draw = ImageDraw.Draw(canvas)
-        for i in range(start, min(total, start + per_row)):
-            x = x0 + 10 + (i - start) * (cw_ + gap)
-            y = y0 + 25
+        for i in range(start, min(total, start + page)):
+            j = i - start
+            x = x0 + 10 + (j % per_row) * (cw_ + gap)
+            y = top + (j // per_row) * (ch_ + gap)
             box = [x * S, y * S, (x + cw_) * S - 1, (y + ch_) * S - 1]
             if i < len(got):
                 v = got[i]
                 if exp and not (i < len(exp) and exp[i] == v):
-                    draw.rounded_rectangle(box, radius=5 * S, fill=C["bad"])
+                    draw.rounded_rectangle(box, radius=5 * s * S, fill=C["bad"])
                 else:
-                    draw.rounded_rectangle(box, radius=5 * S, fill=C["card2"], outline=C["ok"] if exp else C["line"],
-                                           width=3)
-                put_text(canvas, x + cw_ / 2, y + 15.5, format_display(v, mode).strip(), "mono-b", 11, C["text"], align="c")
+                    draw.rounded_rectangle(box, radius=5 * s * S, fill=C["card2"],
+                                           outline=C["ok"] if exp else C["line"], width=3)
+                put_text(canvas, x + cw_ / 2, y + 15.5 * s, format_display(v, mode).strip(), "mono-b", 11 * s,
+                         C["text"], align="c")
             else:
-                draw.rounded_rectangle(box, radius=5 * S, outline=C["line"], width=2)
-                put_text(canvas, x + cw_ / 2, y + 15.5, format_display(exp[i], mode).strip(), "mono", 11, C["dim"],
-                         align="c")
+                draw.rounded_rectangle(box, radius=5 * s * S, outline=C["line"], width=2)
+                put_text(canvas, x + cw_ / 2, y + 15.5 * s, format_display(exp[i], mode).strip(), "mono", 11 * s,
+                         C["dim"], align="c")
+
+    def out_layout(self):
+        """(rows, boxes per row, scale) for this program's output boxes, fixed for the whole Short: of 1, 2 or 3
+        rows, the one that allows the biggest boxes in the card's 3-row space (fewer rows on a tie), boxes at most
+        1.6x the standard size. A program with more outputs than 3 rows of standard boxes hold pages through
+        them 3 rows at a time (none of the current programs does: primes, the longest, has 31)."""
+        if getattr(self, "_outl", None):
+            return self._outl
+        exp = self.p["expect"] or []
+        total = max(len(exp), len(self.tr["outputs"]), 1)
+        bw, bh, gap = OUT_BOX
+        w = SAFE_R - (X0 + 10)
+        h = OUT_ROWS * bh + (OUT_ROWS - 1) * gap
+        best = None
+        for rows in range(1, OUT_ROWS + 1):
+            per_row = math.ceil(total / rows)
+            s = min((w - (per_row - 1) * gap) / per_row / bw, (h - (rows - 1) * gap) / rows / bh, 1.6)
+            if best is None or s > best[2] + 1e-9:
+                best = (rows, per_row, s)
+        if best[2] < 1.0:
+            best = (OUT_ROWS, int((w + gap) // (bw + gap)), 1.0)
+        self._outl = best
+        return best
 
     # ------------------------------------------------------------------ cards
     def card_text(self, ctx):
