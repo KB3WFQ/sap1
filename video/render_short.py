@@ -3,8 +3,8 @@
 
 Same trace, pacing, LED persistence and result card as the 16:9 videos, laid out for a phone: two columns of
 registers with the bus card between them (bus LEDs in a row, their wires running down the card), a caption of
-the current step, four lines of the listing and the output tape. What matters stays clear of the apps' overlays:
-the caption and channel name along the bottom and the like / comment buttons down the right edge.
+the current step, four lines of the listing and the output tape. Centred left to right; what matters stays clear of
+the apps' overlays: the caption and channel name along the bottom, and (in the lower half) the like / comment buttons.
 
 Usage: render_short.py TRACE.json OUT.mp4 [--frames N] [--start F] [--stills a,b] [--crf 16] [--preset slow]
        [--threads N] [--no-video] [--thumb COVER.jpg]
@@ -32,7 +32,7 @@ UW, UH = 540, 960
 # right and down by 75% of the gap between the tile centre and the ink's centre of mass), chosen 2026-12-04. The logo
 # isn't in this repo: put r3-mark-tile-light-opt75-512.png in video/assets/ (git-ignored) or point R3_LOGO at it.
 LOGO = pathlib.Path(os.environ.get("R3_LOGO", HERE / "assets" / "r3-mark-tile-light-opt75-512.png"))
-LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 56 - 104, 110   # pixels
+LOGO_PX, LOGO_X, LOGO_Y = 104, UW * S - 48 - 104, 110   # pixels; right edge lines up with the content (X1)
 # The opening splash shows the full R3 logo (logo A, dark-background colours) in the middle instead of the tile.
 FULL_LOGO = pathlib.Path(os.environ.get("R3_FULL_LOGO", HERE / "assets" / "r3-logo-color-dark-1024.png"))
 # The cover shows the normal black-and-red logo A on a white circle, the whole logo inside it (no crop).
@@ -50,8 +50,13 @@ COVER_BAND = (190, 770)                # the cover's band (the 3:4 grid crop is 
 COVER_CIRCLE_D = 220
 COVER_LOGO_FIT = 0.68                  # logo width / circle diameter: its corners stay inside the circle
 COVER_PILL = (686, 730, 132)           # result pill: top, bottom, width (always shown: PASS, FAIL or DONE)
-X0, X1 = 16, 468                       # content; the right 72 units stay clear of the apps' buttons
-COLW, BUSW, GAP = 170, 96, 8
+# Centred left to right (user 2026-12-04: the earlier left shift, 16 | 72, looked off on desktop, covers and grids,
+# where nothing sits on the video). The like / comment column only covers the right edge below about mid-height, so
+# readouts in the lower half (caption text, output count and tape) stay left of SAFE_R; their cards run full width.
+# The empty band at the bottom stays: the apps' title, channel and caption cover it on phones.
+X0, X1 = 24, 516                       # content, 24 units each side
+SAFE_R = 468                           # lower-half readouts end left of this
+COLW, BUSW, GAP = 190, 96, 8
 LEFT = (X0, X0 + COLW)
 BUS = (LEFT[1] + GAP, LEFT[1] + GAP + BUSW)
 RIGHT = (BUS[1] + GAP, X1)
@@ -202,7 +207,7 @@ class Short(render.Video):
                 extra_at, extra = len(cols) - 1, 6
         n = len(cols)
         d = 14.0
-        sp = min(19.0, ((x1 - x0) - 20 - d - extra) / max(1, n - 1))
+        sp = min(23.0, ((x1 - x0) - 20 - d - extra) / max(1, n - 1))   # 8 LEDs span the 190-unit module
         d = min(d, sp - 3)
         geo, x = [], x0 + 10 + d / 2
         for i, col in enumerate(cols):
@@ -429,7 +434,8 @@ class Short(render.Video):
             word = int(c["cw"][k])
             on = [n for i, n in enumerate(self.m["signals"]) if n and (word >> i) & 1]
             l3 = "Control lines on: " + (" ".join(on) if on else "none")
-        x0, y0, mw = X0 + 12, CAP[0], X1 - X0 - 24
+        x0, y0 = X0 + 12, CAP[0]
+        mw = SAFE_R - 12 - x0                  # long lines shrink before they reach the like / comment buttons
         put_text(canvas, x0, y0 + 26, l1, "ui-b", 18, C["text"], maxw=mw)
         put_text(canvas, x0, y0 + 48, l2, "mono", 12.5, C["accent"], maxw=mw)
         if l3:
@@ -458,9 +464,11 @@ class Short(render.Video):
             col = C["ok"]
         else:
             summ, col = f"{len(got)} of {len(exp)} expected, all matching", C["muted"]
-        put_text(canvas, x1 - 10, y0 + 17, summ, "ui-sb", 11, col, align="r")
+        # next to the card's "Output" title, not at its right edge (where the like / comment buttons sit)
+        sx = x0 + 10 + render.font("ui-sb", int(12 * S)).getlength("Output  ") / S
+        put_text(canvas, sx, y0 + 17, summ, "ui-sb", 11, col)
         cw_, ch_, gap = 32, 22, 4
-        per_row = int((x1 - x0 - 20 + gap) // (cw_ + gap))
+        per_row = int((SAFE_R - x0 - 10 + gap) // (cw_ + gap))   # 12 chips, from the left
         start = 0 if total <= per_row else (max(len(got), 1) - 1) // per_row * per_row
         draw = ImageDraw.Draw(canvas)
         for i in range(start, min(total, start + per_row)):
