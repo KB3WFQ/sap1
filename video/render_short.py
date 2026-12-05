@@ -66,6 +66,28 @@ LIST = (586, 694)
 OUTP = (702, 760)
 TL = 786                               # timeline; below this the apps' own caption covers the frame
 MOD_H, LED_Y = 56, 36                  # module height; LED row from a module's top
+HEAD_Y = (74, 98)                      # title and machine-line baselines
+FOOTER = True                          # "R3 Radio Research · link" under the timeline
+
+# Two sets (user 2026-12-05): _YouTube is the layout above (YouTube's overlay sits right on it). Facebook and
+# Instagram Reels draw a taller top bar: Business Suite's Facebook reel preview covers the top 13.2% of the frame
+# (avatar, page name, "Reels · 26 seconds", pause / mute / more), right over the title and the R3 tile. So
+# R3_LAYOUT=insta (render_queue.py --insta, out_short_insta/) moves the header and tile down 80 units, to 14%,
+# and wins the room back below: modules 52 high, three listing lines, no footer. The output tape then ends at
+# 83%, clear of Facebook's bottom bar (from 93.7%).
+LAYOUT = os.environ.get("R3_LAYOUT", "youtube")
+if LAYOUT == "insta":
+    LOGO_Y = 110 + 80 * S
+    HEAD_Y = (74 + 80, 98 + 80)
+    BOARD = (198, 550)
+    CAP = (558, 634)
+    LIST = (642, 734)
+    OUTP = (742, 800)
+    TL = 826
+    MOD_H, LED_Y = 52, 34
+    FOOTER = False
+elif LAYOUT != "youtube":
+    raise SystemExit(f"R3_LAYOUT must be youtube or insta, not {LAYOUT!r}")
 
 # Timing: each Short is as long as its program needs, at most 30 s. The clock starts slow enough to read the first
 # captions and then gains the same number of Hz every second until the program ends (no cruise at a fixed speed).
@@ -226,8 +248,8 @@ class Short(render.Video):
         size = 26
         while ctx.length(self.title, "ui-b", size) > hw and size > 16:
             size -= 1
-        ctx.text(X0, 74, self.title, "ui-b", size, C["text"], maxw=hw)
-        ctx.text(X0, 98, self.sub, "ui", 14, C["muted"], maxw=hw)
+        ctx.text(X0, HEAD_Y[0], self.title, "ui-b", size, C["text"], maxw=hw)
+        ctx.text(X0, HEAD_Y[1], self.sub, "ui", 14, C["muted"], maxw=hw)
         # modules
         self.geo = {}
         for spec, box, _ in self.mods:
@@ -278,7 +300,8 @@ class Short(render.Video):
         ctx.text(X0 + 10, OUTP[0] + 17, "Output", "ui-sb", 12, C["text"])
         # timeline track and credit (the apps' caption may cover these; nothing here is needed to follow along)
         ctx.rect(X0, TL, X1, TL + 4, fill=C["line"], r=2)
-        ctx.text(X0, TL + 46, f"R3 Radio Research · {LINK}", "ui", 11, C["muted"])
+        if FOOTER:
+            ctx.text(X0, TL + 46, f"R3 Radio Research · {LINK}", "ui", 11, C["muted"])
         self.static = img.resize((self.W, self.H), Image.LANCZOS)
         self.listing_layers()
         self.list_bg = self.static.crop((int(lx0 * S), int(ly0 * S), int(lx1 * S), int(ly1 * S)))

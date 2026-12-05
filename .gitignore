@@ -2,6 +2,7 @@ youtube
 video/traces/
 video/out/
 video/out_short/
+video/out_short_insta/
 video/shorts_final/
 video/assets/
 video/host_sync.sh

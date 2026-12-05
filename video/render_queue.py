@@ -5,9 +5,10 @@ Usage: render_queue.py [--short] [--threads N] [--preset slow] NAME [NAME ...]  
        in traces/)
 Each video is written to out/NAME.part.mp4 and renamed when ffmpeg finishes, so a stopped queue never leaves a
 truncated file under the final name. One line per video goes to out/queue.log. With --short the vertical
-render_short.py renders into out_short/ instead.
+render_short.py renders into out_short/ instead (with --insta: the Facebook / Instagram layout, out_short_insta/).
 """
 import argparse
+import os
 import pathlib
 import subprocess
 import sys
@@ -23,8 +24,13 @@ def main():
     ap.add_argument("--preset", default="slow")
     ap.add_argument("--short", action="store_true", help="vertical 1080x1920 Shorts (render_short.py, out_short/)")
     ap.add_argument("--encoder", choices=["x264", "nvenc"], default="x264", help="nvenc: the NVIDIA GPU encoder")
+    ap.add_argument("--insta", action="store_true",
+                    help="with --short: the Facebook / Instagram layout (R3_LAYOUT=insta) into out_short_insta/")
     a = ap.parse_args()
-    out = HERE / ("out_short" if a.short else "out")
+    if a.insta and not a.short:
+        ap.error("--insta needs --short")
+    env = dict(os.environ, R3_LAYOUT="insta") if a.insta else None
+    out = HERE / ("out_short_insta" if a.insta else "out_short" if a.short else "out")
     script = HERE / ("render_short.py" if a.short else "render.py")
     out.mkdir(exist_ok=True)
     log = out / "queue.log"
@@ -38,7 +44,7 @@ def main():
                "--preset", a.preset, "--encoder", a.encoder]
         if a.threads:
             cmd += ["--threads", str(a.threads)]
-        rc = subprocess.call(cmd)
+        rc = subprocess.call(cmd, env=env)
         el = time.time() - t0
         with log.open("a") as f:
             if rc == 0:
