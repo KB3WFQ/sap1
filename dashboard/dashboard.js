@@ -1068,15 +1068,20 @@
       e.target.value = "";
     });
 
-    const setTheme = (t) => {
+    // Night is the default (owner, 2026-12-06: light is hard to read). Only a click on the
+    // switch is remembered, under a new key: the old "rmx-theme" was written on every load,
+    // so it can't tell a real choice of light from a visit, and is ignored.
+    const setTheme = (t, remember) => {
       document.documentElement.dataset.theme = t;
       $("btn-theme").textContent = t === "night" ? "Light" : "Night";
-      try { localStorage.setItem("rmx-theme", t); } catch (err) { /* private mode */ }
+      if (remember) {
+        try { localStorage.setItem("rmx-theme-choice", t); } catch (err) { /* private mode */ }
+      }
     };
-    let saved = "light";
-    try { saved = localStorage.getItem("rmx-theme") || "light"; } catch (err) { /* ignore */ }
-    setTheme(saved);
-    $("btn-theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "night" ? "light" : "night"));
+    let saved = "night";
+    try { saved = localStorage.getItem("rmx-theme-choice") === "light" ? "light" : "night"; } catch (err) { /* ignore */ }
+    setTheme(saved, false);
+    $("btn-theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "night" ? "light" : "night", true));
 
     let soundSaved = "on";
     try { soundSaved = localStorage.getItem("rmx-sound") || "on"; } catch (err) { /* ignore */ }
